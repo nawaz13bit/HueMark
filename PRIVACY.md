@@ -1,6 +1,6 @@
 # HueMark Privacy Policy
 
-_Last updated: 2026-11-09_
+_Last updated: 2026-12-16_
 
 HueMark does not collect, transmit, or sell any user data.
 
@@ -12,8 +12,9 @@ HueMark does not collect, transmit, or sell any user data.
   browser's built-in `chrome.storage.local` API.
 - Your Copy matches preferences (format, mode, citation style) and whether the
   popup's "Advanced" section was left open are saved the same way.
-- Whether you have seen or dismissed the one-time keyboard-shortcut tip is
-  saved the same way.
+- Whether you have seen or dismissed the one-time keyboard-shortcut tip, and
+  whether you dismissed the "Allow access to file URLs" reminder, are saved the
+  same way.
 - When Copy matches has collected a result that you have not copied yet, that
   result (the matched text with the text around it) is held in the browser's
   session storage. Session storage is cleared when the browser closes. If the
@@ -47,13 +48,22 @@ HueMark does not collect, transmit, or sell any user data.
 ## Permissions
 
 HueMark requests these permissions: `storage`, `scripting`, `activeTab`,
-`declarativeNetRequest`, `contextMenus`, and host access to all sites
-(`<all_urls>`). They are used only to:
+`declarativeNetRequest`, `webRequest`, `contextMenus`, and host access to all
+sites (`<all_urls>`). They are used only to:
 
 - highlight text on any page or PDF you choose to use HueMark on;
 - read the page's text for Copy matches, when you ask for it;
-- redirect PDF navigations to HueMark's bundled PDF.js viewer, because browsers
-  don't allow third-party scripts inside their built-in PDF viewer; and
+- offer to open a PDF in HueMark's bundled PDF.js viewer (or, if you choose
+  "Open in HueMark" in the popup, redirect PDF navigations there), because
+  browsers don't allow third-party scripts inside their built-in PDF viewer.
+  Your choice (ask, open, or leave alone) is stored on your device; dismissing
+  the offer is remembered in memory for that tab only, never by address;
+- while HueMark is switched on for a tab, replace a PDF embedded in the page
+  with the same bundled viewer, and put the original back when you switch off;
+- recognise PDFs whose address does not end in ".pdf". For this, `webRequest`
+  reads only the `Content-Type` and `Content-Disposition` headers of a page you
+  open, in the browser, to see whether it is a PDF. Nothing is stored, logged
+  or sent anywhere, and no request is blocked or changed; and
 - add an "Add selection to HueMark" item to the right-click menu for selected
   text.
 

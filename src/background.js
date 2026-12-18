@@ -180,9 +180,31 @@ const PDF_REDIRECT_RULE_ID = 1;
 // arXiv serves PDFs at /pdf/<id> with no .pdf suffix, which the generic rule can't see.
 const ARXIV_PDF_RULE_ID = 2;
 
+// What happens when a PDF opens in the browser's own viewer: "ask" (default) shows a dismissable
+// "Open in HueMark?" pill on the PDF page, "auto" sends it straight to the HueMark viewer, "never"
+// leaves PDFs alone. Only the redirects below depend on it; the popup's own viewer picker always works.
+const PDF_MODE_KEY = "huemark_pdf_mode";
+const pillDismissedTabs = new Set();
+chrome.tabs.onRemoved.addListener((tabId) => pillDismissedTabs.delete(tabId));
+async function getPdfMode() {
+  try {
+    const d = await chrome.storage.local.get(PDF_MODE_KEY);
+    return ["auto", "ask", "never"].includes(d[PDF_MODE_KEY]) ? d[PDF_MODE_KEY] : "ask";
+  } catch (_) {
+    return "ask";
+  }
+}
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[PDF_MODE_KEY]) setupPdfRedirect();
+});
+
 async function setupPdfRedirect() {
   const viewerUrl = chrome.runtime.getURL("vendor/pdfjs/web/viewer.html");
   try {
+    if ((await getPdfMode()) !== "auto") {
+      await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [PDF_REDIRECT_RULE_ID, ARXIV_PDF_RULE_ID] });
+      return;
+    }
     await registerPdfRedirectRule(viewerUrl);
   } catch (err) {
     // Chrome rejects a bad regexSubstitution/condition at registration time -
@@ -239,16 +261,63 @@ chrome.runtime.onStartup.addListener(setupPdfRedirect);
 // in the browser's own viewer until the next browser restart.
 setupPdfRedirect();
 
+// The rules above only see the URL, so a PDF served without a .pdf suffix
+// (/download?id=5, /files/abc) would open in the browser's own viewer. Catch
+// those by what the server says it is: once the response headers of a top-level
+// navigation arrive, a Content-Type of application/pdf sends the tab to the
+// HueMark viewer. Non-blocking (works the same on Chrome and Firefox); the
+// navigation is cancelled by the tabs.update, so the native viewer never renders.
+// Attachments (Content-Disposition: attachment) are real downloads - leave them.
+chrome.webRequest.onHeadersReceived.addListener(
+  async (details) => {
+    if (details.frameId !== 0 || details.tabId < 0 || details.statusCode >= 300) return;
+    if (details.method && details.method !== "GET") return;
+    let type = "";
+    let disposition = "";
+    for (const h of details.responseHeaders || []) {
+      const name = h.name.toLowerCase();
+      if (name === "content-type") type = (h.value || "").toLowerCase();
+      else if (name === "content-disposition") disposition = (h.value || "").toLowerCase();
+    }
+    if (!/^application\/(x-)?pdf\b/.test(type) || /^\s*attachment/.test(disposition)) return;
+    if ((await getPdfMode()) !== "auto") return;
+    const viewerUrl = chrome.runtime.getURL("vendor/pdfjs/web/viewer.html");
+    chrome.tabs.update(details.tabId, { url: `${viewerUrl}?file=${encodeURIComponent(details.url)}` });
+  },
+  { urls: ["http://*/*", "https://*/*"], types: ["main_frame"] },
+  ["responseHeaders"]
+);
+
 // declarativeNetRequest can't redirect file:// navigations (see comment
 // above), so local PDFs are caught here instead: watch for a tab finishing
 // navigation to a local .pdf, then redirect it with the tabs API. Only fires
 // once "Allow access to file URLs" is granted for HueMark, since that's what
 // lets tab.url actually be populated with a file:// value at all.
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   const url = changeInfo.url || tab.url;
   if (!url || !/^file:\/\/.*\.pdf(\?.*)?$/i.test(url)) return;
+  if ((await getPdfMode()) !== "auto") return;
   const viewerUrl = chrome.runtime.getURL("vendor/pdfjs/web/viewer.html");
   chrome.tabs.update(tabId, { url: `${viewerUrl}?file=${encodeURIComponent(url)}` });
+});
+
+// Opening HueMark's own viewer is a choice to use HueMark on that PDF, so the tab starts switched on.
+// Done once per tab: a later switch-off in that tab is respected. Only tab ids are kept, never URLs.
+// The viewer page announces itself (content.js); the record survives a sleeping background worker.
+const VIEWER_SEEN_KEY = "huemark_viewer_seen";
+async function viewerOpened(tabId) {
+  const d = await chrome.storage.session.get(VIEWER_SEEN_KEY);
+  const seen = d[VIEWER_SEEN_KEY] || [];
+  if (seen.includes(tabId)) return;
+  await chrome.storage.session.set({ [VIEWER_SEEN_KEY]: [...seen, tabId] });
+  await setTabOn(tabId, true);
+}
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  try {
+    const d = await chrome.storage.session.get(VIEWER_SEEN_KEY);
+    const seen = d[VIEWER_SEEN_KEY] || [];
+    if (seen.includes(tabId)) await chrome.storage.session.set({ [VIEWER_SEEN_KEY]: seen.filter((id) => id !== tabId) });
+  } catch (_) {}
 });
 
 // Hands a locally-picked PDF's bytes from the popup (see popup.js) to the
@@ -260,9 +329,37 @@ const pendingLocalPdfs = new Map();
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "huemark:getTabOn" || message?.type === "huemark:setTabOn") {
     const tabId = typeof message.tabId === "number" ? message.tabId : sender.tab?.id;
+    if (sender.tab && sender.frameId > 0 && (sender.url || "").startsWith(chrome.runtime.getURL("vendor/pdfjs/web/viewer.html"))) {
+      if (!viewerFrames.has(sender.tab.id)) viewerFrames.set(sender.tab.id, new Set());
+      viewerFrames.get(sender.tab.id).add(sender.frameId);
+    }
     const p = message.type === "huemark:setTabOn" ? setTabOn(tabId, !!message.on) : isTabOn(tabId);
     p.then((on) => sendResponse({ on: !!on, tabId }), () => sendResponse({ on: false, tabId }));
     return true;
+  }
+  // The "Open in HueMark?" pill on a native PDF page (content.js). Per-tab dismissal keeps only tab
+  // ids in memory, never URLs.
+  if (message?.type === "huemark:viewerOpened" && sender.tab && sender.frameId === 0) {
+    viewerOpened(sender.tab.id).then(() => sendResponse({}), () => sendResponse({}));
+    return true;
+  }
+  if (message?.type === "huemark:pdfPillCheck" && sender.tab) {
+    getPdfMode().then((mode) => sendResponse({ show: mode === "ask" && !pillDismissedTabs.has(sender.tab.id) }));
+    return true;
+  }
+  if (message?.type === "huemark:pdfPillDismiss" && sender.tab) {
+    pillDismissedTabs.add(sender.tab.id);
+    return;
+  }
+  if (message?.type === "huemark:pdfPillOpen" && sender.tab && typeof message.url === "string" && /^(https?|file):/i.test(message.url)) {
+    chrome.tabs.update(sender.tab.id, { url: `${chrome.runtime.getURL("vendor/pdfjs/web/viewer.html")}?file=${encodeURIComponent(message.url)}` });
+    return;
+  }
+  if (message?.type === "huemark:nativePdfFrame" &&sender.tab && typeof message.url === "string") {
+    // A frame holds a PDF drawn by the browser's own viewer: let every frame of the tab know,
+    // so the one embedding it can swap in the bundled viewer (content.js swapNativePdf).
+    chrome.tabs.sendMessage(sender.tab.id, { type: "huemark:swapNativePdf", url: message.url }, () => void chrome.runtime.lastError);
+    return;
   }
   if (message?.type === "huemark:stashLocalPdf") {
     const id = crypto.randomUUID();
@@ -322,8 +419,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // method inside the iframes (same isolated world as the content scripts).
 const FRAME_API_METHODS = new Set(["counts", "focus", "clearCurrent", "export"]);
 
+// Bundled PDF viewers swapped into an embedded PDF (content.js swapNativePdf) are extension pages:
+// scripting.executeScript can't reach them, so they register here (their getTabOn message carries
+// the frame id) and are asked through tabs.sendMessage instead. Frame ids only, never URLs.
+const viewerFrames = new Map(); // tabId -> Set<frameId>
+chrome.tabs.onRemoved.addListener((tabId) => viewerFrames.delete(tabId));
+
+function askViewerFrames(tabId, method, args, onlyFrameIds) {
+  const ids = [...(viewerFrames.get(tabId) || [])].filter((id) => !onlyFrameIds || onlyFrameIds.includes(id));
+  return Promise.all(ids.map((frameId) => new Promise((resolve) => {
+    chrome.tabs.sendMessage(tabId, { type: "huemark:frameApi", method, args }, { frameId }, (result) => {
+      if (chrome.runtime.lastError) { viewerFrames.get(tabId)?.delete(frameId); return resolve(null); } // frame gone
+      resolve(result == null ? null : { frameId, result });
+    });
+  }))).then((rs) => rs.filter(Boolean));
+}
+
 async function runInFrames(tabId, target, method, args) {
   if (!FRAME_API_METHODS.has(method)) return [];
+  const viewers = askViewerFrames(tabId, method, args, target.frameIds);
   try {
     const results = await chrome.scripting.executeScript({
       target: { tabId, ...target },
@@ -333,11 +447,12 @@ async function runInFrames(tabId, target, method, args) {
       },
       args: [method, args],
     });
-    return results
+    const scripted = results
       .filter((r) => r.frameId !== 0 && r.result != null)
       .map((r) => ({ frameId: r.frameId, result: r.result }));
+    return [...scripted, ...(await viewers)];
   } catch {
-    return []; // tab navigated away or a frame is not scriptable
+    return viewers; // tab navigated away or a frame is not scriptable
   }
 }
 

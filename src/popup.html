@@ -22,6 +22,17 @@
     <button id="shortcutDismissBtn" class="donate-dismiss" type="button" data-i18n="popupShortcutsDismiss" data-i18n-attr="title" title="Don't show this again">✕</button>
   </div>
 
+  <div id="fileAccessBanner" class="shortcut-banner" hidden>
+    <span data-i18n="popupFileAccessMissing">Turn on "Allow access to file URLs" so local PDFs open with highlighting.</span>
+    <button id="fileAccessBtn" type="button" data-i18n="popupFileAccessOpen">Open settings</button>
+    <button id="fileAccessDismissBtn" class="donate-dismiss" type="button" data-i18n="popupShortcutsDismiss" data-i18n-attr="title" title="Don't show this again">✕</button>
+  </div>
+
+  <div id="pdfDetectBanner" class="shortcut-banner" hidden>
+    <span data-i18n="popupPdfDetected">This looks like a PDF. Open it in HueMark to highlight keywords.</span>
+    <button id="pdfDetectOpenBtn" type="button" data-i18n="pdfPillOpen">Open in HueMark</button>
+  </div>
+
   <div class="option-pair">
     <label class="option-row">
       <input type="checkbox" id="wholeWordToggle" />
@@ -126,6 +137,14 @@
     <p class="hint" data-i18n="popupHintPersist">Highlights persist across reloads and update as new content loads on the page.</p>
     <details class="pdf-help">
       <summary data-i18n="popupPdfHelpTitleV">PDF help</summary>
+      <label class="export-mode pdf-mode-row">
+        <span data-i18n="popupPdfMode">PDFs from links</span>
+        <select id="pdfModeSelect">
+          <option value="ask" data-i18n="popupPdfModeAsk">Ask me</option>
+          <option value="auto" data-i18n="popupPdfModeAuto">Open in HueMark</option>
+          <option value="never" data-i18n="popupPdfModeNever">Leave alone</option>
+        </select>
+      </label>
       <p class="hint" data-i18n="popupHintPdfViewer">"Open PDF viewer" opens a tab where you can open a PDF file from your computer with the viewer's Open File button. PDFs opened from web links load in this viewer automatically; for PDFs already on your computer, enable "Allow access to file URLs" for HueMark in the browser's extension settings (Chrome/Edge).</p>
     </details>
     <details class="pdf-help" id="exportHelp">

@@ -31,6 +31,8 @@ Live = real Chromium + the real unpacked extension, driven by Playwright. Last r
 | | | (2026-11-01 additions: CH own-docket vs body BGE, ES uppercase SENTENCIA, AT jusline title date; India Kanoon headers, Portugal TC date = last date in the acórdão year, long-page head keeps last 600 chars so end-of-document decision dates are seen; incl. McGill Canada + AGLC Australia case cites and generic fallbacks; exporter-gap checks: surrogate-pair cuts, PDF snippet hyphen join, heading from inside a shadow root, collapse() whitespace; OSCOLA UK neutral-citation case cites + generic fallback;  scroll-to-text `[↗]` links on web Citation quotes, none on PDF; Bluebook U.S. Supreme Court case citation from title/page text, generic fallback without a reporter cite) | found via real pages (PubMed/NPR/SCOTUS PDF): PDF line-break hyphen joining (keeps "pre- and post-war"), abbreviation-aware sentence splits ("vitamin C." ends a sentence), cookie banner / dialog / linked-articles excluded (cookie-policy prose kept), PubMed journal title-case + NLM abbreviation in Vancouver/AMA, ambiguous dd/mm dates keep only the year, subtitle kept / site tail stripped from titles, ALL-CAPS PDF heading lines not quoted |
 
 Tools (not suites): `cite-real.js` runs the export against a real public URL (`[SHOW_HTML=1] [WAIT_MS=n] [DUMP_META=1] node tests/live/cite-real.js <url> <t1,t2> [mode] [styles]`; "state: null" = no matches or a PDF that was not redirected); `probe-anc.js` prints ancestor chains. `lib.js` `startServer.close` drops open connections (otherwise a keep-alive hangs the suite).
+| 13/13 | `12-manual-gaps` | (2026-12-16) B14 PDF paragraph mode with uneven line spacing, B7 scanned PDF note, B12 tab switched off mid-PDF-export still finishes `ready` (8 rows) and highlights return on switch-on |
+| 24/24 | `13-cookie-signin` | (2026-12-16) cookie banners (plain text, role=dialog, aria-modal, open shadow root, late-injected): highlighted on the page but flagged `aux` so not exported; cookie-policy prose inside `<article>` kept. Sign-in: login form labels highlighted, no marks in inputs/password/textarea, form submits, cookie-session redirect page highlights + exports, SPA login renders content later and it highlights, no session cookie/password in extension storage. Fixtures only; real sign-in sites and real consent managers (OneTrust, Cookiebot) not tried. Export checks filter `row.aux` (the markdown renderer drops those rows) |
 | 11/11 | `tests/firefox/ff.live.js` | real Firefox + temporary add-on (selenium-webdriver): load, localized popup, highlight, export modes via real collect(), preset UI, power switch |
 
 ## Cross-browser (2026-10-31)
@@ -56,15 +58,15 @@ Tools (not suites): `cite-real.js` runs the export against a real public URL (`[
 - [ ] B4. Real Chrome "Load unpacked" smoke test (Chrome 155 can't auto-load extensions).
 - [ ] B5. Export UX: real clipboard paste, badge colour and clearing, closing the tab mid-export.
 - [ ] B6. Long multi-page PDF export while switching to another tab/window mid-export (hidden tabs may pause PDF.js rendering).
-- [ ] B7. Scanned (image-only) PDF: "scanned" note in export.
+- [x] B7. Automated 2026-12-16 (`12-manual-gaps`, 2 checks): scanned PDF export is `ready` with `scanned:true`, Markdown carries the note.
 - [ ] B8. RTL (`ar`) layout of popup, saved lists row and export.
 - [ ] B9. Accent folding / FOLD_MAP (ß, ł, đ, ø, œ, æ, ð, ħ, ŧ, ı) on real es/fr/de/pl/tr/vi/el/ar/he/ru/hi/ja pages; native-speaker sanity.
 - [ ] B10. Closed shadow roots on real sites (fixture only covers `openOrClosedShadowRoot`).
 - [ ] B11. Right-click "add term" context menu.
 - [ ] B13. Export controls by eye: Extract dropdown, club checkbox, "!" explainer layout and wrapping in all 13 locales (non-English strings are unreviewed by natives).
-- [ ] B14. PDF paragraph mode on a real multi-paragraph PDF (line-gap guess, >1.65x line height; fixtures only have uniform spacing).
+- [x] B14. Automated 2026-12-16 (`12-manual-gaps`, 5 checks) on a synthetic PDF with uneven spacing (wide gap splits, 22/14 pitch joins). Still worth one look on a real multi-paragraph PDF.
 - [x] B15. Resolved 2026-10-31: the all-bold Word paste was leftover formatting in the user's Word document, not the HTML. Copy matches writes plain semantic HTML (h1/h2, ul/li, b, a) + plain text again (verified in Chromium clipboard read-back, 12/12). The .docx button was removed 2026-10-31 (paste-anywhere only). Still to check by eye: paste into LibreOffice, Google Docs, classic Outlook.
-- [ ] B12. Enabled off during an in-progress export must not break it; turning it on restores highlights, ticks and badge (Chrome + Firefox).
+- [x] B12. Chromium automated 2026-12-16 (`12-manual-gaps`, 6 checks). Found a real bug: switching a tab off mid-PDF-export cleared the marks and the export ended as `none`. Fixed in `content.js` (`pendingOff`: the switch-off is deferred until the export finishes). Firefox not yet checked.
 
 ### C. Legal styles: real-document verification (2026-11-01)
 Run `node tests/live/cite-real.js <url> <terms> sentence <style>`.

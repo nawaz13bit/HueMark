@@ -321,7 +321,10 @@
       return true;
     },
     export() {
-      return window.__huemarkExport ? window.__huemarkExport.collectFrame() : null;
+      const ex = window.__huemarkExport;
+      if (!ex) return null;
+      // A bundled viewer swapped into an embedded PDF steps through its pages (async; executeScript awaits it).
+      return isPdfViewer ? ex.collect() : ex.collectFrame();
     }
   };
 
@@ -602,17 +605,45 @@
 
     const style = document.createElement("style");
     style.textContent = `
+      :host {
+        --bar-bg: #222;
+        --bar-fg: #eee;
+        --bar-field: #333;
+        --bar-muted: #ccc;
+        --bar-menu: #2a2a2a;
+        --bar-hover: #3a3a3a;
+        --bar-hover2: #4a4a4a;
+        --bar-line: #444;
+        --bar-active: #fff;
+        --bar-shadow: rgba(0,0,0,0.35);
+      }
+      @media (prefers-color-scheme: light) {
+        .bar { color-scheme: light; }
+        :host {
+          --bar-bg: #fff;
+          --bar-fg: #222;
+          --bar-field: #f1f2f4;
+          --bar-muted: #555;
+          --bar-menu: #fff;
+          --bar-hover: #e8eaed;
+          --bar-hover2: #d8dbe0;
+          --bar-line: #d0d3d8;
+          --bar-active: #000;
+          --bar-shadow: rgba(0,0,0,0.2);
+        }
+      }
       .bar {
+        color-scheme: dark;
         display: flex;
         align-items: center;
         gap: 8px;
         max-width: 480px;
         padding: 6px 8px;
         border-radius: 18px;
-        background: #222;
-        color: #eee;
+        background: var(--bar-bg);
+        color: var(--bar-fg);
         font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
-        box-shadow: 0 2px 10px rgba(0,0,0,0.35);
+        box-shadow: 0 2px 10px var(--bar-shadow);
       }
       .combo {
         position: relative;
@@ -622,8 +653,8 @@
         width: 130px;
         border-radius: 12px;
         border: 2px solid var(--wc, #5b8def);
-        background: #333;
-        color: #eee;
+        background: var(--bar-field);
+        color: var(--bar-fg);
         font: inherit;
         padding-block: 3px;
         padding-inline: 8px 22px;
@@ -637,7 +668,7 @@
         height: 100%;
         border: none;
         background: none;
-        color: #ccc;
+        color: var(--bar-muted);
         cursor: pointer;
         font-size: 9px;
       }
@@ -649,10 +680,10 @@
         min-width: 100%;
         max-height: 160px;
         overflow-y: auto;
-        background: #2a2a2a;
+        background: var(--bar-menu);
         border-radius: 10px;
         padding: 4px;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+        box-shadow: 0 4px 12px var(--bar-shadow);
         z-index: 1;
       }
       .dropdown.open { display: block; }
@@ -663,12 +694,12 @@
       .word {
         padding: 4px 8px;
         border-radius: 6px;
-        color: #ccc;
+        color: var(--bar-muted);
         cursor: pointer;
         white-space: nowrap;
       }
-      .word:hover { background: #3a3a3a; }
-      .word.active { color: #fff; font-weight: 600; }
+      .word:hover { background: var(--bar-hover); }
+      .word.active { color: var(--bar-active); font-weight: 600; }
       .word::before {
         content: "";
         display: inline-block;
@@ -683,7 +714,7 @@
         align-items: center;
         gap: 3px;
         flex-shrink: 0;
-        border-inline-start: 1px solid #444;
+        border-inline-start: 1px solid var(--bar-line);
         padding-inline-start: 8px;
       }
       .nav button {
@@ -691,13 +722,13 @@
         height: 20px;
         border: none;
         border-radius: 50%;
-        background: #3a3a3a;
-        color: #eee;
+        background: var(--bar-hover);
+        color: var(--bar-fg);
         cursor: pointer;
         font-size: 10px;
         line-height: 1;
       }
-      .nav button:hover:not(:disabled) { background: #4a4a4a; }
+      .nav button:hover:not(:disabled) { background: var(--bar-hover2); }
       .nav button:disabled { opacity: 0.35; cursor: default; }
       .count {
         min-width: 30px;
@@ -1008,6 +1039,7 @@
   }
 
   let exportRunning = false;
+  let pendingOff = false; // switch-off requested while an export was collecting
 
   function loadStateAndRun() {
     // Per-tab switch: every tab starts off; the background keeps the set of tabs turned on (session memory).
@@ -1019,14 +1051,18 @@
       currentOptions = { wholeWord: false, ...(data.huemark_options || {}), enabled: tabOn };
       if (BAR_CORNERS.includes(data.huemark_bar_position)) barPosition = data.huemark_bar_position;
       applyState();
+      reportNativePdf();
     };
+    const askTabOn = () => chrome.runtime.sendMessage({ type: "huemark:getTabOn" }, (r) => {
+      void chrome.runtime.lastError;
+      tabOn = !!r?.on;
+      tabAnswered = true;
+      go();
+    });
     try {
-      chrome.runtime.sendMessage({ type: "huemark:getTabOn" }, (r) => {
-        void chrome.runtime.lastError;
-        tabOn = !!r?.on;
-        tabAnswered = true;
-        go();
-      });
+      // HueMark's own viewer opens switched on (once per tab; the background remembers it was done).
+      if (isPdfViewer && isTop) chrome.runtime.sendMessage({ type: "huemark:viewerOpened" }, () => { void chrome.runtime.lastError; askTabOn(); });
+      else askTabOn();
     } catch (_) { tabAnswered = true; }
     chrome.storage.local.get(
       ["huemark_terms", "huemark_options", "huemark_bar_position"],
@@ -1034,10 +1070,114 @@
     );
   }
 
+  // ---- "Open in HueMark?" pill on a PDF the browser's own viewer is showing ----
+  // Default PDF mode is "ask": nothing is redirected; instead this small dismissable pill offers it.
+  // The background decides whether to show it (mode + per-tab dismissal, tab ids only).
+  function showPdfPill() {
+    if (document.getElementById("huemark-pdf-pill")) return;
+    const host = document.createElement("div");
+    host.id = "huemark-pdf-pill";
+    host.style.cssText = "all:initial;position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;";
+    const root = host.attachShadow({ mode: "open" }); // nothing secret inside; open lets the live tests drive it
+    const style = document.createElement("style");
+    style.textContent = `
+      .pill { display:flex; align-items:center; gap:8px; padding:6px 8px 6px 14px; border-radius:999px;
+        font:13px system-ui,-apple-system,"Segoe UI",sans-serif; background:#222; color:#eee; color-scheme:dark;
+        box-shadow:0 2px 10px rgba(0,0,0,.35); border:1px solid #444; }
+      button { font:inherit; cursor:pointer; border-radius:999px; border:0; padding:5px 12px; }
+      .open { background:#fff; color:#111; font-weight:600; }
+      .no { background:transparent; color:#ccc; }
+      .no:hover { background:#3a3a3a; }
+      @media (prefers-color-scheme: light) {
+        .pill { background:#fff; color:#222; color-scheme:light; border-color:#ccc; box-shadow:0 2px 10px rgba(0,0,0,.2); }
+        .open { background:#222; color:#fff; }
+        .no { color:#555; }
+        .no:hover { background:#eee; }
+      }`;
+    const pill = document.createElement("div");
+    pill.className = "pill";
+    pill.setAttribute("role", "dialog");
+    const text = document.createElement("span");
+    text.textContent = chrome.i18n.getMessage("pdfPillText") || "Highlight keywords in this PDF?";
+    const open = document.createElement("button");
+    open.className = "open";
+    open.type = "button";
+    open.textContent = chrome.i18n.getMessage("pdfPillOpen") || "Open in HueMark";
+    const no = document.createElement("button");
+    no.className = "no";
+    no.type = "button";
+    no.textContent = chrome.i18n.getMessage("pdfPillDismiss") || "Not now";
+    open.addEventListener("click", () => {
+      try { chrome.runtime.sendMessage({ type: "huemark:pdfPillOpen", url: location.href }); } catch (_) {}
+    });
+    no.addEventListener("click", () => {
+      host.remove();
+      try { chrome.runtime.sendMessage({ type: "huemark:pdfPillDismiss" }); } catch (_) {}
+    });
+    pill.append(text, open, no);
+    root.append(style, pill);
+    (document.body || document.documentElement).appendChild(host);
+  }
+
+  if (isTop && document.contentType === "application/pdf") {
+    try {
+      chrome.runtime.sendMessage({ type: "huemark:pdfPillCheck" }, (r) => {
+        void chrome.runtime.lastError;
+        if (r?.show) showPdfPill();
+      });
+    } catch (_) {}
+  }
+
+  // ---- PDFs embedded in a page (<iframe>/<embed>/<object>) ----
+  // The browser draws those itself, so there is no text to highlight. While the tab is on, the frame
+  // that holds the native PDF tells the background its URL; the background relays it to every frame,
+  // and the one whose element points at that URL swaps in HueMark's bundled viewer. Switching the tab
+  // off puts the original element back. Matching by URL works for suffix-less and cross-origin PDFs.
+  const isNativePdfFrame = window !== window.top && document.contentType === "application/pdf";
+  const swaps = []; // { orig, prevDisplay, frame }
+
+  function reportNativePdf() {
+    if (!isNativePdfFrame || !tabOn) return;
+    try {
+      chrome.runtime.sendMessage({ type: "huemark:nativePdfFrame", url: location.href }, () => void chrome.runtime.lastError);
+    } catch (_) {}
+  }
+
+  function swapNativePdf(url) {
+    if (!tabOn || typeof url !== "string") return;
+    const noHash = (u) => u.split("#")[0];
+    for (const el of document.querySelectorAll("embed[src], object[data], iframe[src]")) {
+      if (swaps.some((s) => s.orig === el)) continue;
+      let src;
+      try { src = new URL(el.getAttribute(el.localName === "object" ? "data" : "src"), document.baseURI).href; } catch (_) { continue; }
+      if (noHash(src) !== noHash(url)) continue;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      const hash = src.includes("#") ? src.slice(src.indexOf("#")) : "";
+      const frame = document.createElement("iframe");
+      frame.src = `${chrome.runtime.getURL("vendor/pdfjs/web/viewer.html")}?file=${encodeURIComponent(noHash(src))}${hash}`;
+      frame.setAttribute("data-huemark-swap", "");
+      frame.style.cssText = `display:block;border:0;width:${rect.width}px;height:${rect.height}px;`;
+      swaps.push({ orig: el, prevDisplay: el.style.getPropertyValue("display"), prevPriority: el.style.getPropertyPriority("display"), frame });
+      el.style.setProperty("display", "none", "important");
+      el.after(frame);
+    }
+  }
+
+  function revertSwaps() {
+    for (const s of swaps.splice(0)) {
+      s.frame.remove();
+      if (s.prevDisplay) s.orig.style.setProperty("display", s.prevDisplay, s.prevPriority);
+      else s.orig.style.removeProperty("display");
+    }
+  }
+
   function setTabOnLocal(on) {
     tabOn = !!on;
     currentOptions = { ...currentOptions, enabled: tabOn };
     applyState();
+    if (tabOn) reportNativePdf();
+    else revertSwaps();
   }
 
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -1087,7 +1227,18 @@
       return true;
     }
     if (msg?.type === "huemark:exportAlive") { sendResponse({ running: exportRunning }); return; }
+    if (msg?.type === "huemark:swapNativePdf") { swapNativePdf(msg.url); return; }
+    if (msg?.type === "huemark:frameApi") {
+      // Same calls the background runs by script in ordinary iframes, for a swapped-in viewer it can't script.
+      if (isTop || !isPdfViewer || !window.__huemarkApi || typeof window.__huemarkApi[msg.method] !== "function") { sendResponse(null); return; }
+      Promise.resolve(window.__huemarkApi[msg.method](...(msg.args || []))).then((r) => sendResponse(r ?? null), () => sendResponse(null));
+      return true;
+    }
     if (msg?.type === "huemark:tabOn") {
+      // An export reads the highlight marks: clearing them mid-run would end it as "no matches".
+      // Hold a switch-off until the export finishes (finish() applies it).
+      if (exportRunning && !msg.on) { pendingOff = true; return; }
+      pendingOff = false;
       if (!!msg.on !== tabOn) setTabOnLocal(msg.on);
       refreshPowerBtn();
       return;
@@ -1104,6 +1255,7 @@
       const names = msg.names || [];
       const finish = (data) => {
         exportRunning = false;
+        if (pendingOff) { pendingOff = false; if (tabOn) { setTabOnLocal(false); refreshPowerBtn(); } }
         try { chrome.runtime.sendMessage({ type: "huemark:exportDone", data, names }, () => void chrome.runtime.lastError); } catch (_) {}
       };
       try { chrome.runtime.sendMessage({ type: "huemark:exportBegin" }, () => void chrome.runtime.lastError); } catch (_) {}

@@ -2,8 +2,29 @@
 //
 // Legacy ?pick=<id> flow: fetch bytes stashed by background.js and load
 // them straight into PDF.js. The viewer's own toolbar is left untouched.
+// Toolbar "Open" button: same action as the Tools menu entry, one click closer. Built at runtime so
+// the vendored PDF.js files stay untouched. Copies the menu button's (already translated) tooltip.
+(function addToolbarOpenButton() {
+  const menuBtn = document.getElementById("secondaryOpenFile");
+  const anchor = document.getElementById("printButton")?.parentElement;
+  if (!menuBtn || !anchor || document.getElementById("huemarkOpenFile")) return;
+  const style = document.createElement("style");
+  style.textContent = "#huemarkOpenFile::before{-webkit-mask-image:var(--toolbarButton-openFile-icon);mask-image:var(--toolbarButton-openFile-icon)}";
+  document.head.appendChild(style);
+  const btn = document.createElement("button");
+  btn.id = "huemarkOpenFile";
+  btn.className = "toolbarButton";
+  btn.type = "button";
+  btn.tabIndex = 0;
+  const syncLabel = () => { btn.title = menuBtn.title || menuBtn.textContent.trim() || "Open File"; };
+  syncLabel();
+  new MutationObserver(syncLabel).observe(menuBtn, { attributes: true, attributeFilter: ["title"] });
+  btn.addEventListener("click", () => menuBtn.click());
+  anchor.parentElement.insertBefore(btn, anchor);
+})();
+
 (function () {
-  const id = new URLSearchParams(location.search).get("pick");
+  const id =new URLSearchParams(location.search).get("pick");
   if (!id) return;
 
   chrome.runtime.sendMessage({ type: "huemark:fetchPickedPdf", id }).then((entry) => {

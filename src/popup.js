@@ -60,6 +60,46 @@ async function initShortcutBanner() {
 }
 initShortcutBanner();
 
+// Chrome/Edge only let an extension see file:// pages after the user flips
+// "Allow access to file URLs" on its details page. Without it local PDFs just
+// open in the browser's own viewer with no explanation, so say so here.
+// Firefox has no such toggle (isAllowedFileSchemeAccess is absent), so it is skipped.
+async function initFileAccessBanner() {
+  const banner = document.getElementById("fileAccessBanner");
+  try {
+    // Firefox has no such toggle, and tabs.create can't open its settings pages (chrome:// is blocked).
+    if (!chrome.extension?.isAllowedFileSchemeAccess || navigator.userAgent.includes("Firefox")) return;
+    const { huemark_file_access_hint_dismissed } = await chrome.storage.local.get("huemark_file_access_hint_dismissed");
+    if (huemark_file_access_hint_dismissed) return;
+    const allowed = await new Promise((resolve) => chrome.extension.isAllowedFileSchemeAccess(resolve));
+    if (allowed) return;
+    banner.hidden = false;
+  } catch (err) {
+    console.warn("HueMark: file access check failed", err);
+    return;
+  }
+  document.getElementById("fileAccessBtn").addEventListener("click", () => {
+    const scheme = navigator.userAgent.includes("Edg/") ? "edge" : "chrome";
+    chrome.tabs.create({ url: `${scheme}://extensions/?id=${chrome.runtime.id}` });
+  });
+  document.getElementById("fileAccessDismissBtn").addEventListener("click", () => {
+    banner.hidden = true;
+    chrome.storage.local.set({ huemark_file_access_hint_dismissed: true });
+  });
+}
+initFileAccessBanner();
+
+// What to do with a PDF that opens in the browser's own viewer: ask (default), open in HueMark, or leave it.
+// background.js reads huemark_pdf_mode to register/remove the redirects and to decide on the pill.
+(async () => {
+  const sel = document.getElementById("pdfModeSelect");
+  try {
+    const { huemark_pdf_mode } = await chrome.storage.local.get("huemark_pdf_mode");
+    sel.value = ["ask", "auto", "never"].includes(huemark_pdf_mode) ? huemark_pdf_mode : "ask";
+  } catch (_) {}
+  sel.addEventListener("change", () => chrome.storage.local.set({ huemark_pdf_mode: sel.value }));
+})();
+
 const termBoxes = document.getElementById("termBoxes");
 const enabledToggle = document.getElementById("enabledToggle");
 const wholeWordToggle = document.getElementById("wholeWordToggle");const colorblindToggle = document.getElementById("colorblindToggle");
@@ -99,6 +139,7 @@ async function loadState() {
   const tab = await getActiveTab();
   activeTabId = tab?.id ?? null;
   activeTabIsPdf = !!tab?.url && tab.url.startsWith(chrome.runtime.getURL("vendor/pdfjs/web/viewer.html"));
+  initPdfDetectBanner(tab);
   if (activeTabId != null) {
     try {
       const r = await chrome.runtime.sendMessage({ type: "huemark:getTabOn", tabId: activeTabId });
@@ -109,6 +150,21 @@ async function loadState() {
 
 let activeTabId = null;
 let activeTabIsPdf = false;
+
+// Firefox shows PDFs in its own viewer, where no extension can put the "Open in HueMark?" pill, so the
+// popup offers it instead when the current tab looks like a PDF (by its address) and isn't HueMark's viewer.
+function initPdfDetectBanner(tab) {
+  if (!navigator.userAgent.includes("Firefox") || !tab?.url || activeTabIsPdf) return;
+  // http(s) only: Firefox won't let an extension read file:// URLs (fetch and XHR both fail), so
+  // the viewer can't open a local PDF. Local files go through the popup's "Open local PDF" button.
+  if (!/^https?:/i.test(tab.url) || !/(\.pdf([?#]|$)|^https:\/\/(www\.)?arxiv\.org\/pdf\/)/i.test(tab.url)) return;
+  const banner = document.getElementById("pdfDetectBanner");
+  banner.hidden = false;
+  document.getElementById("pdfDetectOpenBtn").addEventListener("click", async () => {
+    await chrome.tabs.update(tab.id, { url: `${chrome.runtime.getURL("vendor/pdfjs/web/viewer.html")}?file=${encodeURIComponent(tab.url)}` });
+    window.close();
+  });
+}
 
 function ensureTrailingEmptyBox() {
   const last = terms[terms.length - 1];

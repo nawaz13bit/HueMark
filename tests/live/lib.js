@@ -115,6 +115,10 @@ async function launch(opts = {}) {
     },
   };
   installAutoOn(ext);
+  // The shipped default is "ask" (a pill, no redirect). Most suites exercise the bundled viewer, so
+  // they start in "auto" unless a suite passes { pdfMode: "ask" | "never" }.
+  await setStorage(ext, { huemark_pdf_mode: opts.pdfMode || "auto" });
+  await new Promise((r) => setTimeout(r, 500)); // let background re-register the redirect rules
   return ext;
 }
 

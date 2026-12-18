@@ -111,6 +111,22 @@
     "message": "Set shortcuts",
     "description": "Button in the popup banner that opens the browser's extension shortcuts page."
   },
+  "popupFileAccessMissing": {
+    "message": "Turn on \"Allow access to file URLs\" so local PDFs open with highlighting.",
+    "description": "Popup banner shown on Chrome/Edge when the extension has no access to file:// URLs, so local PDFs cannot be redirected to the HueMark viewer."
+  },
+  "popupFileAccessOpen": {
+    "message": "Open settings",
+    "description": "Button in the popup banner that opens the extension's details page where file URL access can be enabled."
+  },
+  "popupPdfMode": { "message": "PDFs from links" },
+  "popupPdfModeAsk": { "message": "Ask me" },
+  "popupPdfModeAuto": { "message": "Open in HueMark" },
+  "popupPdfModeNever": { "message": "Leave alone" },
+  "popupPdfDetected": { "message": "This looks like a PDF. Open it in HueMark to highlight keywords." },
+  "pdfPillText": { "message": "Highlight keywords in this PDF?" },
+  "pdfPillOpen": { "message": "Open in HueMark" },
+  "pdfPillDismiss": { "message": "Not now" },
   "popupShortcutsDismiss": {
     "message": "Don't show this again",
     "description": "Title/tooltip for the button that permanently hides the shortcuts banner."
