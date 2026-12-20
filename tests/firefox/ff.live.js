@@ -54,6 +54,8 @@ async function openExtTab(d, url) {
     ["Page one talks about the heron and the egret.", "A second line with no hit."],
     ["Page two: egret again, and a Heron."],
   ]) };
+  pages["/long.pdf"] = { type: "application/pdf", body: makePdf(Array.from({ length: 40 }, (_, i) =>
+    [`Page ${i + 1}: the heron stands here.`, "A second heron line and an egret."])) };
   const opts = new firefox.Options();
   if (process.env.FIREFOX_BIN) opts.setBinary(process.env.FIREFOX_BIN);
   else opts.setBinary("C:/Program Files/Mozilla Firefox/firefox.exe");
@@ -274,10 +276,13 @@ async function openExtTab(d, url) {
 
     // ---------- PDF (port of suite 04) ----------
     await setLocal({ huemark_terms: mkTerms("heron", "egret"), huemark_options: { enabled: true, wholeWord: false } });
+    // Firefox no longer redirects PDFs on its own (its viewer blocks add-ons); the popup banner's "Open in HueMark"
+    // button sends the tab to the bundled viewer with ?file=<url>, so open that URL the same way.
     await d.switchTo().window(page);
-    await d.get(srv.url("/doc.pdf"));
+    const pdfPage = await openExtTab(d, `moz-extension://${UUID}/vendor/pdfjs/web/viewer.html?file=${encodeURIComponent(srv.url("/doc.pdf"))}`);
+    await tabOn(true, "viewer.html"); // new tab starts OFF (per-tab switch)
     const pdfMarks = () => run("return document.querySelectorAll('#viewer .textLayer mark.huemark-highlight').length");
-    await t.check("pdf: URL is redirected to the bundled viewer", async () =>
+    await t.check("pdf: banner-style open loads the bundled viewer", async () =>
       await waitFor(async () => (await d.getCurrentUrl()).includes("/vendor/pdfjs/web/viewer.html"), { timeout: 10000 }));
     await t.check("pdf: text layer gets 4 highlights (heron x2 + egret x2)", async () => {
       await waitFor(async () => (await pdfMarks()) >= 4, { timeout: 15000 });
@@ -303,7 +308,7 @@ async function openExtTab(d, url) {
       return rows.length === 4 && rows.every((r) => Number.isInteger(r.page)) && pgs.has(1) && pgs.has(2);
     });
     await t.check("pdf: page restored to 1 after export", async () => {
-      await d.switchTo().window(page);
+      await d.switchTo().window(pdfPage);
       return (await run("const e = document.getElementById('pageNumber'); return e ? Number(e.value) : null")) === 1;
     });
     await t.check("pdf: markdown cites pages", async () => {
@@ -316,6 +321,96 @@ async function openExtTab(d, url) {
           unreadable: m('exportMdUnreadable'), none: m('exportMdNoMatches'), more: m('exportMdMore'), passages: m('exportMdPassages') };
         return window.__huemarkExport.toMarkdown(args[0], ['heron','egret'], labels);`, pdfData);
       return /p\.\s?1/.test(md || "") && /p\.\s?2/.test(md || "");
+    });
+
+    // popup counter on a PDF tab: must reach the real total by itself after typing (no further input).
+    // The popup tab is an extension tab, so it only targets the PDF if the PDF tab is the selected one:
+    // select it, then reload the (now background) popup tab so loadState sees the viewer as the active tab.
+    await setLocal({ huemark_terms: [] });
+    // (switching the webdriver to a tab selects it, so reload the popup tab from the chrome context instead.)
+    await d.setContext(firefox.Context.CHROME);
+    await run(`const f = (s) => gBrowser.tabs.find(t => t.linkedBrowser.currentURI.spec.includes(s));
+      f('viewer.html') && (gBrowser.selectedTab = f('viewer.html')); f('popup.html').linkedBrowser.reload();`);
+    await d.setContext(firefox.Context.CONTENT);
+    await sleep(1500);
+    await d.switchTo().window(popup);
+    await run(`const i = document.querySelector('.term-box input[type=text]'); i.value = 'heron'; i.dispatchEvent(new Event('input', {bubbles: true}));`);
+    await selectTab("viewer.html"); // back on the PDF, as with a real popup anchored over it
+    await t.check("pdf: popup match counter reaches the real total (N/2) on its own after typing", async () =>
+      !!(await waitFor(async () => /^\d+\/2$/.test(await run("const e = document.querySelector('.term-box .match-count'); return e ? e.textContent : ''")), { timeout: 4000, interval: 150 })));
+
+    // long PDF: counter must cover the whole document (80), while only nearby pages have marks
+    await setLocal({ huemark_terms: [] });
+    await d.switchTo().window(page);
+    const longPage = await openExtTab(d, `moz-extension://${UUID}/vendor/pdfjs/web/viewer.html?file=${encodeURIComponent(srv.url("/long.pdf"))}`);
+    await tabOn(true, "long.pdf");
+    await sleep(1500);
+    await d.setContext(firefox.Context.CHROME);
+    await run(`const f = (s) => gBrowser.tabs.find(t => t.linkedBrowser.currentURI.spec.includes(s));
+      f('long.pdf') && (gBrowser.selectedTab = f('long.pdf')); f('popup.html').linkedBrowser.reload();`);
+    await d.setContext(firefox.Context.CONTENT);
+    await sleep(1500);
+    await d.switchTo().window(popup);
+    await run(`const i = document.querySelector('.term-box input[type=text]'); i.value = 'heron'; i.dispatchEvent(new Event('input', {bubbles: true}));`);
+    await selectTab("long.pdf");
+    const seenFf = [];
+    const readFf = () => run("const e = document.querySelector('.term-box .match-count'); return e ? e.textContent : ''");
+    const reachedFf = await waitFor(async () => { const v = await readFf(); if (seenFf[seenFf.length - 1] !== v) seenFf.push(v); return /^\d+\/80$/.test(v); }, { timeout: 8000, interval: 150 });
+    await t.check("pdf long: popup counter total is 80 (whole document, not just rendered pages)", async () => {
+      if (!reachedFf) console.log("  counter values over time:", JSON.stringify(seenFf));
+      return !!reachedFf;
+    });
+    await t.check("pdf long: DOM marks are fewer than 80", async () => {
+      await d.switchTo().window(longPage);
+      const n = await pdfMarks();
+      if (!(n < 80)) console.log("  marks:", n);
+      return n > 0 && n < 80;
+    });
+
+    // long PDF: next/prev step through the WHOLE document, scrolling unrendered pages into view
+    let longTabIdFf = null;
+    const press = async (direction) => {
+      await d.switchTo().window(popup);
+      await selectTab("long.pdf"); // a real popup is anchored over the visible PDF; hidden tabs don't render pages
+      const res = await runAsync(`
+        const self = (await browser.tabs.getCurrent()).id;
+        const ids = args[1] ? [args[1]] : (await browser.tabs.query({})).map(t => t.id).filter(id => id !== self);
+        for (const id of ids) {
+          try {
+            const r = await Promise.race([browser.tabs.sendMessage(id, {type:'huemark:jump', term:'heron', direction: args[0]}, {frameId:0}), new Promise(r => setTimeout(() => r(null), 6000))]);
+            if (r && r.count === 80) return { id, r };
+          } catch (e) {}
+        }
+        return null;`, direction, longTabIdFf);
+      if (!res) return null;
+      longTabIdFf = res.id;
+      return res.r;
+    };
+    const viewerStateFf = async () => {
+      await d.switchTo().window(longPage);
+      return run(`const cur = document.querySelector("#viewer .textLayer mark.huemark-highlight[style*='outline']");
+        return { page: window.PDFViewerApplication && window.PDFViewerApplication.page,
+          markPage: Number(cur && cur.closest('.page') && cur.closest('.page').getAttribute('data-page-number')) || 0, hasMark: !!cur };`);
+    };
+    const firstFf = await press("next");
+    await t.check("pdf long: first 'next' is match 1 of 80", async () => {
+      if (!(firstFf && firstFf.current === 1 && firstFf.count === 80)) console.log("  first:", JSON.stringify(firstFf));
+      return firstFf?.current === 1 && firstFf.count === 80;
+    });
+    let lastFf = firstFf;
+    for (let i = 0; i < 60; i++) lastFf = await press("next");
+    const stFf = await viewerStateFf();
+    await t.check("pdf long: 61st 'next' reaches match 61 of 80 on an unrendered page (viewer page ~31, mark outlined there)", async () => {
+      if (!(lastFf?.current === 61 && Math.abs(stFf.page - 31) <= 1 && stFf.hasMark && Math.abs(stFf.markPage - 31) <= 1)) console.log("  last:", JSON.stringify(lastFf), "state:", JSON.stringify(stFf));
+      return lastFf?.current === 61 && lastFf.count === 80 && Math.abs(stFf.page - 31) <= 1 && stFf.hasMark && Math.abs(stFf.markPage - 31) <= 1;
+    });
+    while (lastFf && lastFf.current > 1) { lastFf = await press("prev"); if (!lastFf) { console.log("  prev press returned null"); break; } }
+    const wrappedFf = await press("prev");
+    await sleep(500);
+    const st2Ff = await viewerStateFf();
+    await t.check("pdf long: 'prev' from match 1 wraps to 80 of 80 on page 40 with the mark outlined", async () => {
+      if (!(wrappedFf?.current === 80 && st2Ff.page >= 39 && st2Ff.hasMark)) console.log("  wrapped:", JSON.stringify(wrappedFf), "state:", JSON.stringify(st2Ff));
+      return wrappedFf?.current === 80 && wrappedFf.count === 80 && st2Ff.page >= 39 && st2Ff.hasMark && st2Ff.markPage >= 39;
     });
   } catch (e) {
     console.log("HARNESS ERROR", e && e.message);

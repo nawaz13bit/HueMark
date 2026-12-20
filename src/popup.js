@@ -93,6 +93,15 @@ initFileAccessBanner();
 // background.js reads huemark_pdf_mode to register/remove the redirects and to decide on the pill.
 (async () => {
   const sel = document.getElementById("pdfModeSelect");
+  // Firefox's own PDF viewer blocks extensions, so the setting does nothing there: hide it.
+  if (navigator.userAgent.includes("Firefox")) {
+    sel.closest(".pdf-mode-row")?.setAttribute("hidden", "");
+    // The default help text talks about web links and file-URL access (Chrome/Edge); swap in the Firefox text.
+    const hint = document.querySelector('[data-i18n="popupHintPdfViewer"]');
+    const text = chrome.i18n.getMessage("popupHintPdfViewerFirefox");
+    if (hint && text) { hint.removeAttribute("data-i18n"); hint.textContent = text; }
+    return;
+  }
   try {
     const { huemark_pdf_mode } = await chrome.storage.local.get("huemark_pdf_mode");
     sel.value = ["ask", "auto", "never"].includes(huemark_pdf_mode) ? huemark_pdf_mode : "ask";
@@ -155,8 +164,17 @@ let activeTabIsPdf = false;
 // popup offers it instead when the current tab looks like a PDF (by its address) and isn't HueMark's viewer.
 function initPdfDetectBanner(tab) {
   if (!navigator.userAgent.includes("Firefox") || !tab?.url || activeTabIsPdf) return;
-  // http(s) only: Firefox won't let an extension read file:// URLs (fetch and XHR both fail), so
-  // the viewer can't open a local PDF. Local files go through the popup's "Open local PDF" button.
+  // http(s) only: Firefox blocks extension pages from reading file:// URLs even with "Access local files"
+  // turned on (fetch and XHR both fail, verified), so the viewer can't open a local PDF from its address.
+  // Local files go through the popup's "Open PDF viewer" button; a local .pdf tab gets a banner that says so.
+  if (/^file:/i.test(tab.url) && /\.pdf([?#]|$)/i.test(tab.url)) {
+    document.getElementById("pdfLocalBanner").hidden = false;
+    document.getElementById("pdfLocalOpenBtn").addEventListener("click", () => {
+      chrome.tabs.create({ url: `${chrome.runtime.getURL("vendor/pdfjs/web/viewer.html")}?open=1` });
+      window.close();
+    });
+    return;
+  }
   if (!/^https?:/i.test(tab.url) || !/(\.pdf([?#]|$)|^https:\/\/(www\.)?arxiv\.org\/pdf\/)/i.test(tab.url)) return;
   const banner = document.getElementById("pdfDetectBanner");
   banner.hidden = false;
@@ -377,9 +395,15 @@ function sendToActiveTab(message) {
 }
 
 let countRefreshHandle = null;
+let countFollowUps = [];
 function scheduleCountRefresh(delay = 150) {
   clearTimeout(countRefreshHandle);
+  countFollowUps.forEach(clearTimeout);
+  countFollowUps = [];
   countRefreshHandle = setTimeout(refreshCounts, delay);
+  // A PDF page re-highlights its text layers asynchronously, often later than the first refresh, which then
+  // reads stale counts. Ask again a few times so the counter catches up without another keystroke.
+  if (activeTabIsPdf) countFollowUps = [delay + 400, delay + 1100, delay + 2500].map((ms) => setTimeout(refreshCounts, ms));
 }
 
 async function refreshCounts() {
@@ -857,7 +881,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
 // file:// redirect in background.js already handles this).
 // Opens the bundled PDF viewer tab; the file / link bar lives inside the viewer (src/pdf-picker.js).
 document.getElementById("openLocalPdfBtn")?.addEventListener("click", () => {
-  chrome.tabs.create({ url: chrome.runtime.getURL("vendor/pdfjs/web/viewer.html") });
+  // ?open=1: the viewer shows a big "Choose a PDF" button until a file is loaded (src/pdf-picker.js).
+  chrome.tabs.create({ url: `${chrome.runtime.getURL("vendor/pdfjs/web/viewer.html")}?open=1` });
 });
 
 // Tells content.js's floating bar to hide while this popup is open. The

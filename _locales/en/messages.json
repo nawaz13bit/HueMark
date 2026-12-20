@@ -51,8 +51,12 @@
     "message": "PDF help",
     "description": "Summary/title for the collapsible PDF help section."
   },
+  "popupHintPdfViewerFirefox": {
+    "message": "Firefox has its own PDF viewer where add-ons don't work. For online PDFs, use the \"Open in HueMark\" banner that appears in this popup. For local PDFs, click \"Open PDF viewer\" and open the file there.",
+    "description": "Help text for opening PDFs (Firefox only)."
+  },
   "popupHintPdfViewer": {
-    "message": "\"Open PDF viewer\" opens a tab where you can open a PDF file from your computer with the viewer's Open File button. PDFs opened from web links load in this viewer automatically; for PDFs already on your computer, enable \"Allow access to file URLs\" for HueMark in the browser's extension settings (Chrome/Edge).",
+    "message": "To highlight a PDF you open directly in the browser, turn on \"Allow access to file URLs\" for HueMark in the browser's extension settings. HueMark then shows an \"Open in HueMark\" pill on the PDF, or opens it automatically if you pick that option above. You can also click \"Open PDF viewer\" and choose a file with the viewer's Open File button.",
     "description": "Help text for opening PDFs."
   },
   "popupClearAll": {
@@ -124,6 +128,9 @@
   "popupPdfModeAuto": { "message": "Open in HueMark" },
   "popupPdfModeNever": { "message": "Leave alone" },
   "popupPdfDetected": { "message": "This looks like a PDF. Open it in HueMark to highlight keywords." },
+  "popupPdfLocal": { "message": "This is a local PDF. Firefox doesn't let add-ons read local files, so open HueMark's viewer and choose the file there." },
+  "pdfChoosePrompt": { "message": "Choose a PDF, or drop one here" },
+  "pdfLinkPlaceholder": { "message": "Or paste a link to a PDF" },
   "pdfPillText": { "message": "Highlight keywords in this PDF?" },
   "pdfPillOpen": { "message": "Open in HueMark" },
   "pdfPillDismiss": { "message": "Not now" },

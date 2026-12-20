@@ -13,6 +13,8 @@ const PDF = makePdf([
   ["Page two: egret again, and a Heron."],
 ]);
 
+const LONG_PDF = makePdf(Array.from({ length: 40 }, (_, i) => [`Page ${i + 1}: the heron stands here.`, "A second heron line and an egret."]));
+
 // Send {type} to every tab; the one whose content script answers wins.
 async function sendToContentTab(probe, message, excludeSelf = true) {
   return probe.evaluate(async ({ message }) => {
@@ -50,7 +52,7 @@ async function runExport(ext, probe, names) {
 
 (async () => {
   const t = createRunner("04-export-pdf");
-  const pages = { "/web": WEB, "/doc.pdf": { type: "application/pdf", body: PDF } };
+  const pages = { "/web": WEB, "/doc.pdf": { type: "application/pdf", body: PDF }, "/long.pdf": { type: "application/pdf", body: LONG_PDF } };
   const srv = await startServer(pages);
   const ext = await launch();
   try {
@@ -119,6 +121,79 @@ async function runExport(ext, probe, names) {
       return pages.has(1) && pages.has(2) && cur === 1;
     });
     await t.check("PDF: markdown cites pages", async () => /p\.\s?1/.test(r3.md || "") && /p\.\s?2/.test(r3.md || ""));
+
+    // ---- popup counter on a PDF tab: must reach the real total by itself after typing (no further input)
+    await setStorage(ext, { huemark_terms: [] });
+    const popup = await ext.ctx.newPage();
+    await popup.goto(ext.popupUrl);
+    await pdf.bringToFront(); // the popup reads "active tab in last focused window": make that the PDF viewer
+    await popup.reload(); // re-run loadState so activeTabIsPdf is detected
+    await popup.locator(".term-box").first().locator("input[type=text]").fill("heron");
+    await t.check("PDF: popup match counter reaches the real total (N/2) on its own after typing", async () => {
+      const read = () => popup.locator(".term-box").first().locator(".match-count").textContent();
+      return !!(await waitFor(async () => /^\d+\/2$/.test(await read()), { timeout: 4000, interval: 150 }));
+    });
+
+    // ---- long PDF: counter must cover the whole document, not just rendered pages
+    const long = await ext.ctx.newPage();
+    await long.goto(srv.url("/long.pdf"));
+    await waitFor(() => long.url().includes("/vendor/pdfjs/web/viewer.html"), { timeout: 10000 });
+    await long.bringToFront();
+    await popup.reload();
+    await popup.locator(".term-box").first().locator("input[type=text]").fill("heron");
+    const seen = [];
+    const readLong = () => popup.locator(".term-box").first().locator(".match-count").textContent();
+    const reached = await waitFor(async () => { const v = await readLong(); if (seen[seen.length - 1] !== v) seen.push(v); return /^\d+\/80$/.test(v); }, { timeout: 8000, interval: 150 });
+    await t.check("long PDF: popup counter total is 80 (whole document, not just rendered pages)", async () => {
+      if (!reached) console.log("  counter values over time:", JSON.stringify(seen));
+      return !!reached;
+    });
+    await t.check("long PDF: DOM marks are fewer than 80 (proves not all pages are rendered)", async () => {
+      const n = await long.evaluate(() => document.querySelectorAll("#viewer .textLayer mark.huemark-highlight").length);
+      if (!(n < 80)) console.log("  marks:", n);
+      return n > 0 && n < 80;
+    });
+
+    // ---- long PDF: next/prev step through the WHOLE document, scrolling unrendered pages into view
+    // tab URLs are hidden from the extension page, so find the long-PDF tab by its answer (count 80); then reuse its id.
+    let longTabId = null;
+    const press = async (direction) => {
+      const r = await popup.evaluate(async ({ direction, tabId }) => {
+        const send = (id) => new Promise((res) => chrome.tabs.sendMessage(id, { type: "huemark:jump", term: "heron", direction }, { frameId: 0 }, (x) => res(chrome.runtime.lastError ? undefined : x)));
+        const timeout = new Promise((r) => setTimeout(() => r(null), 6000));
+        const ids = tabId ? [tabId] : (await chrome.tabs.query({})).map((t) => t.id);
+        for (const id of ids) { const r = await Promise.race([send(id), timeout]); if (r && r.count === 80) return { id, r }; }
+        return null;
+      }, { direction, tabId: longTabId });
+      if (!r) return null;
+      longTabId = r.id;
+      return r.r;
+    };
+    const viewerState = () => long.evaluate(() => {
+      const cur = document.querySelector("#viewer .textLayer mark.huemark-highlight[style*='outline']");
+      return { page: window.PDFViewerApplication?.page, markPage: Number(cur?.closest(".page")?.getAttribute("data-page-number")) || 0, hasMark: !!cur };
+    });
+    const first = await press("next");
+    await t.check("long PDF: first 'next' is match 1 of 80", async () => {
+      if (!(first && first.current === 1 && first.count === 80)) console.log("  first:", JSON.stringify(first));
+      return first?.current === 1 && first.count === 80;
+    });
+    let last = first;
+    for (let i = 0; i < 60; i++) last = await press("next");
+    const st = await viewerState();
+    await t.check("long PDF: 61st 'next' reaches match 61 of 80 on an unrendered page (viewer page ~31, mark outlined there)", async () => {
+      if (!(last?.current === 61 && Math.abs(st.page - 31) <= 1 && st.hasMark && Math.abs(st.markPage - 31) <= 1)) console.log("  last:", JSON.stringify(last), "state:", JSON.stringify(st));
+      return last?.current === 61 && last.count === 80 && Math.abs(st.page - 31) <= 1 && st.hasMark && Math.abs(st.markPage - 31) <= 1;
+    });
+    // jump back to the start, then prev must wrap to the last match
+    while (last && last.current > 1) { last = await press("prev"); if (!last) break; }
+    const wrapped = await press("prev");
+    await new Promise((r) => setTimeout(r, 500));
+    const st2 = await viewerState();
+    await t.check("long PDF: 'prev' from match 1 wraps to 80 of 80 on page 40 with the mark outlined", async () => {
+      if (!(wrapped?.current === 80 && st2.page >= 39 && st2.hasMark)) console.log("  wrapped:", JSON.stringify(wrapped), "state:", JSON.stringify(st2));
+      return wrapped?.current === 80 && wrapped.count === 80 && st2.page >= 39 && st2.hasMark && st2.markPage >= 39;
+    });
   } finally {
     await ext.close();
     await srv.close();

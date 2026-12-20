@@ -74,6 +74,7 @@
   // storage write that eventually echoes back through onChanged.
   let lastAppliedTermsJSON = null;
   let lastAppliedOptionsJSON = null;
+  let lastAppliedWholeWord = false;
 
   // A cross-origin iframe's script can run its first scan before the frame has
   // any layout (body.checkVisibility() === false), so every text node is skipped
@@ -90,14 +91,18 @@
   function applyState() {
     clearHighlights(document.body);
     currentMarkEl = null; // old <mark> elements are gone, nothing to un-mark
+    // The arrows' document position survives a plain re-highlight; new terms/options start over.
+    if (JSON.stringify(currentTerms) !== lastAppliedTermsJSON || !!currentOptions.wholeWord !== lastAppliedWholeWord) pdfCursor.clear();
     scannedWhileHidden = !!currentOptions.enabled && !bodyVisible();
     if (currentOptions.enabled) runFullHighlight();
     rebuildMatchGroups();
     syncBarWords();
     scheduleMarkers();
     scheduleSubRefresh();
+    ensurePdfTotals();
     lastAppliedTermsJSON = JSON.stringify(currentTerms);
     lastAppliedOptionsJSON = JSON.stringify(currentOptions);
+    lastAppliedWholeWord = !!currentOptions.wholeWord;
   }
 
   // The <mark> currently scrolled-to via jump(), kept visually distinct from
@@ -137,6 +142,9 @@
 
   function noteForeignRemovals(mutations) {
     if (window.__huemark.getEngine() !== "mark" || !window.__huemark.cssSupported) return;
+    // PDF.js tears down and rebuilds text layers as pages scroll in and out of view; that is not a page
+    // fighting our marks, and switching engines there would drop the marks (and the arrows' target) for nothing.
+    if (isPdfViewer) return;
     const now = Date.now();
     for (const m of mutations) {
       if (m.type !== "childList") continue;
@@ -257,13 +265,119 @@
     subRefreshHandle = setTimeout(refreshSubCounts, 300);
   }
 
+  // PDF.js only builds text layers (so only highlights) for pages near the viewport: the <mark> count of a
+  // long PDF covers just those pages. For the viewer, count matches in the whole document's text instead.
+  let pdfTotals = new Map();
+  let pdfPageCounts = new Map(); // term key -> per-page match counts, from the document text
+  let pdfTotalsSig = null;
+  let pdfTotalsPromise = null;
+  let pdfTextDoc = null;
+  // page number -> Promise<string[]>: the text items of each page (one string per text-layer span, which is
+  // also the unit the highlighter matches within), for the current document only.
+  const pdfPageText = new Map();
+  let pdfCachedChars = 0;
+  const PDF_TEXT_CACHE_CHARS = 5_000_000; // past this, later pages are re-read on demand instead of kept
+
+  function pdfPageTextOf(doc, n) {
+    if (pdfTextDoc !== doc) { pdfPageText.clear(); pdfCachedChars = 0; pdfTextDoc = doc; }
+    if (pdfPageText.has(n)) return pdfPageText.get(n);
+    const read = doc.getPage(n).then((p) => p.getTextContent().then((tc) => {
+      try { p.cleanup(); } catch (_) {}
+      return tc.items.map((it) => it.str || "");
+    }));
+    if (pdfCachedChars < PDF_TEXT_CACHE_CHARS) {
+      pdfPageText.set(n, read);
+      read.then((items) => { pdfCachedChars += items.reduce((s, t) => s + t.length, 0); },
+        () => { if (pdfPageText.get(n) === read) pdfPageText.delete(n); }); // don't remember a failed read
+    }
+    return read;
+  }
+
+  function resetPdfTotals() {
+    pdfTotals = new Map(); pdfPageCounts = new Map(); pdfTotalsSig = null; pdfTotalsPromise = null;
+  }
+
+  // Recounts only when the terms/options/document changed since the last run. Returns a promise that
+  // resolves when the totals are current.
+  function ensurePdfTotals() {
+    if (!isPdfViewer || !isTop) return Promise.resolve();
+    const doc = window.PDFViewerApplication?.pdfDocument;
+    if (!doc || !currentOptions.enabled || currentTerms.length === 0) {
+      resetPdfTotals();
+      return Promise.resolve();
+    }
+    const sig = JSON.stringify([currentTerms.map((t) => t.term), !!currentOptions.wholeWord, doc.fingerprints || doc.numPages]);
+    if (sig === pdfTotalsSig && pdfTotalsPromise) return pdfTotalsPromise;
+    // Totals of other terms/options (or another document) must not linger while the new scan runs.
+    resetPdfTotals();
+    pdfCursor.clear();
+    pdfTotalsSig = sig;
+    pdfTotalsPromise = (async () => {
+      const matcher = window.__huemark.buildMatcher(currentTerms, !!currentOptions.wholeWord);
+      const totals = new Map();
+      const perPage = new Map(); // key -> matches on page n at index n-1
+      if (matcher) {
+        for (let n = 1; n <= doc.numPages; n++) {
+          const items = await pdfPageTextOf(doc, n);
+          // terms changed or another document was loaded while counting: a newer run owns the result
+          if (pdfTotalsSig !== sig || window.PDFViewerApplication?.pdfDocument !== doc) return;
+          for (const str of items) {
+            if (!str) continue;
+            for (const m of window.__huemark.findMatches(str, matcher)) {
+              const key = matcher.keys[m.termIdx];
+              totals.set(key, (totals.get(key) || 0) + 1);
+              if (!perPage.has(key)) perPage.set(key, new Array(doc.numPages).fill(0));
+              perPage.get(key)[n - 1]++;
+            }
+          }
+        }
+      }
+      if (pdfTotalsSig !== sig) return;
+      pdfTotals = totals;
+      pdfPageCounts = perPage;
+      if (barCountEl) updateNavDisplay();
+    })().catch(() => {});
+    return pdfTotalsPromise;
+  }
+
+  // Which PDF page a match element sits on (cached: the position lookups below call this a lot).
+  const pdfPageCache = new WeakMap();
+  const pdfPageOf = (el) => {
+    if (!el) return 0;
+    let p = pdfPageCache.get(el);
+    if (p === undefined) {
+      p = Number(el.closest?.(".page")?.getAttribute("data-page-number")) || 0;
+      pdfPageCache.set(el, p);
+    }
+    return p;
+  };
+
+  // 0-based position of a rendered match in the whole document: matches on earlier pages (from the text
+  // scan) plus its place among the rendered matches of its own page. -1 if it can't be placed.
+  function pdfGlobalIndex(key, arr, idx) {
+    const pages = pdfPageCounts.get(key);
+    const page = pdfPageOf(arr[idx]);
+    if (!pages || !page) return -1;
+    let before = 0;
+    for (let p = 1; p < page; p++) before += pages[p - 1];
+    let within = 0;
+    for (let j = 0; j < idx; j++) if (pdfPageOf(arr[j]) === page) within++;
+    return before + within;
+  }
+
   // { count, current } for a term across this frame and its iframes.
   function countsFor(key) {
     const local = (matchGroups.get(key) || []).length;
     const subs = subCounts.get(key) || [];
-    const count = subs.reduce((sum, f) => sum + f.n, local);
+    const count = Math.max(subs.reduce((sum, f) => sum + f.n, local), pdfTotals.get(key) || 0);
     let current = 0;
     const cur = subCursor.get(key);
+    if (isPdfViewer && isTop && !cur && pdfPageCounts.has(key)) {
+      if (pdfCursor.has(key)) return { count, current: pdfCursor.get(key) + 1 };
+      const idx = currentIndex.get(key);
+      const g = idx !== undefined && idx >= 0 ? pdfGlobalIndex(key, matchGroups.get(key) || [], idx) : -1;
+      return { count, current: g >= 0 ? g + 1 : 0 };
+    }
     if (cur) {
       let before = local;
       for (const f of subs) {
@@ -277,7 +391,104 @@
     return { count, current };
   }
 
+  // PDF.js only renders (and so only highlights) pages near the viewport. Stepping goes by position in the
+  // whole document: when the target match is on a page that isn't rendered, scroll that page into view, wait
+  // for its text layer to be highlighted, then focus the match.
+  let pdfJumpSeq = 0;
+  let pdfJumpBusy = false; // a press is scrolling/waiting: the scroll observer must not move the position
+  const pdfCursor = new Map(); // term key -> 0-based document position of the last arrow press
+  async function jumpPdf(key, direction) {
+    const seq = ++pdfJumpSeq;
+    try {
+      return await jumpPdfTo(key, direction, seq);
+    } finally {
+      if (seq === pdfJumpSeq) pdfJumpBusy = false; // a newer press, if any, clears it itself
+    }
+  }
+
+  async function jumpPdfTo(key, direction, seq) {
+    await Promise.race([ensurePdfTotals(), new Promise((r) => setTimeout(r, 3000))]);
+    if (seq !== pdfJumpSeq) return countsFor(key);
+    const pages = pdfPageCounts.get(key);
+    const total = pdfTotals.get(key) || 0;
+    if (!pages || total === 0) return jump(key, direction);
+
+    rebuildMatchGroups();
+    let arr = matchGroups.get(key) || [];
+    const idx = currentIndex.has(key) ? currentIndex.get(key) : -1;
+    // Rendered pages come and go, so the index into the rendered marks can't be trusted between presses:
+    // the document-wide position from the last press wins until manual scrolling takes over.
+    let g = pdfCursor.has(key) ? pdfCursor.get(key) : idx >= 0 ? pdfGlobalIndex(key, arr, idx) : -1;
+    if (g < 0 && arr.length > 0) {
+      // Nothing visited yet: start from the first (next) / last (prev) match already on screen.
+      const at = direction === "next" ? 0 : arr.length - 1;
+      g = pdfGlobalIndex(key, arr, at);
+      if (g >= 0) {
+        focusLocal(key, at);
+        pdfCursor.set(key, g);
+        return countsFor(key);
+      }
+    }
+    const target = g < 0 ? (direction === "next" ? 0 : total - 1)
+      : direction === "next" ? (g + 1) % total : (g - 1 + total) % total;
+    pdfCursor.set(key, target);
+    pdfJumpBusy = true;
+
+    let page = 1;
+    let within = target;
+    while (page < pages.length && within >= pages[page - 1]) { within -= pages[page - 1]; page++; }
+
+    const find = () => {
+      rebuildMatchGroups();
+      arr = matchGroups.get(key) || [];
+      const onPage = arr.map((el, i) => (pdfPageOf(el) === page ? i : -1)).filter((i) => i >= 0);
+      return onPage.length ? onPage[Math.min(within, onPage.length - 1)] : -1;
+    };
+    let at = find();
+    if (at < 0) {
+      const viewer = window.PDFViewerApplication?.pdfViewer;
+      try {
+        if (viewer?.scrollPageIntoView) viewer.scrollPageIntoView({ pageNumber: page });
+        else if (viewer) viewer.currentPageNumber = page;
+      } catch (_) {}
+      const textLayerBuilt = () => !!document.querySelector(`.page[data-page-number="${page}"] .textLayer > *`);
+      for (let waited = 0; at < 0 && waited < 5000; waited += 100) {
+        await new Promise((r) => setTimeout(r, 100));
+        if (seq !== pdfJumpSeq) return countsFor(key); // a newer press owns the jump
+        at = find();
+        // The page's text is built and still has no highlight: nothing more will appear, don't sit out the timeout.
+        if (at < 0 && waited >= 800 && textLayerBuilt()) break;
+      }
+    }
+    if (seq === pdfJumpSeq && at >= 0) focusLocal(key, at);
+    return countsFor(key);
+  }
+
+  // Follow the viewer's own document changes: a PDF opened or swapped in later (file chooser, drop, paste-a-link)
+  // starts from clean totals and a fresh scan, and the bar's count follows.
+  if (isPdfViewer && isTop) {
+    let tries = 0;
+    const waitForViewer = setInterval(() => {
+      const app = window.PDFViewerApplication;
+      if (!app?.initializedPromise) { if (++tries > 600) clearInterval(waitForViewer); return; }
+      clearInterval(waitForViewer);
+      app.initializedPromise.then(() => {
+        const onDocument = () => {
+          resetPdfTotals();
+          pdfCursor.clear();
+          pdfPageText.clear();
+          pdfCachedChars = 0;
+          pdfTextDoc = null;
+          ensurePdfTotals().then(() => { if (barCountEl) updateNavDisplay(); });
+        };
+        app.eventBus.on("documentloaded", onDocument);
+        if (app.pdfDocument) onDocument();
+      });
+    }, 50);
+  }
+
   async function jumpAcross(key, direction) {
+    if (isPdfViewer && isTop) return jumpPdf(key, direction);
     if (!hasChildFrames()) return jump(key, direction);
     await refreshSubCounts();
     const subs = subCounts.get(key) || [];
@@ -1004,7 +1215,7 @@
         if (frame) return;
         frame = requestAnimationFrame(() => {
           frame = 0;
-          if (suppressScrollSyncHandle) return;
+          if (suppressScrollSyncHandle || pdfJumpBusy) return;
           const lo = window.innerHeight * 0.45;
           const hi = window.innerHeight * 0.55;
           const idx = arr.findIndex((m) => {
@@ -1015,6 +1226,7 @@
           if (idx === -1) return;
           currentIndex.set(term, idx);
           subCursor.delete(term);
+          pdfCursor.delete(term);
           updateNavDisplay();
         });
       };
@@ -1024,13 +1236,14 @@
 
     scrollObserver = new IntersectionObserver(
       (entries) => {
-        if (suppressScrollSyncHandle) return; // a jump()'s scroll animation is still in flight
+        if (suppressScrollSyncHandle || pdfJumpBusy) return; // a jump()'s scroll animation is still in flight
         const hit = entries.find((e) => e.isIntersecting);
         if (!hit) return;
         const idx = arr.indexOf(hit.target);
         if (idx === -1) return;
         currentIndex.set(term, idx);
         subCursor.delete(term);
+        pdfCursor.delete(term);
         updateNavDisplay();
       },
       { rootMargin: "-45% 0px -45% 0px", threshold: 0 }
@@ -1077,7 +1290,7 @@
     if (document.getElementById("huemark-pdf-pill")) return;
     const host = document.createElement("div");
     host.id = "huemark-pdf-pill";
-    host.style.cssText = "all:initial;position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;";
+    host.style.cssText = "all:initial;position:fixed;top:68px;left:50%;transform:translateX(-50%);z-index:2147483647;";
     const root = host.attachShadow({ mode: "open" }); // nothing secret inside; open lets the live tests drive it
     const style = document.createElement("style");
     style.textContent = `
@@ -1222,8 +1435,12 @@
         for (const term of msg.terms || []) result[term] = countsFor(term.toLowerCase());
         sendResponse(result);
       };
-      if (hasChildFrames()) refreshSubCounts().then(answer);
-      else answer();
+      // In the PDF viewer, wait (briefly) for the whole-document count; a long PDF can take longer, in which
+      // case the popup's follow-up refreshes pick the finished total up.
+      const pdfReady = isPdfViewer
+        ? Promise.race([ensurePdfTotals(), new Promise((r) => setTimeout(r, 3000))])
+        : Promise.resolve();
+      pdfReady.then(() => (hasChildFrames() ? refreshSubCounts() : null)).then(answer);
       return true;
     }
     if (msg?.type === "huemark:exportAlive") { sendResponse({ running: exportRunning }); return; }

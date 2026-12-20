@@ -686,6 +686,6 @@ function queryMarks(root = document) {
 
 // Exposed for content.js
 window.__huemark = {
-  highlight, highlightNodes, clearHighlights, queryMarks, onShadowRoot, isValidTerm, HUEMARK_CLASS,
+  highlight, highlightNodes, clearHighlights, queryMarks, onShadowRoot, isValidTerm, HUEMARK_CLASS, buildMatcher, findMatches,
   setEngine, getEngine, cssSupported, wasRemovedByUs
 };

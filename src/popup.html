@@ -33,6 +33,11 @@
     <button id="pdfDetectOpenBtn" type="button" data-i18n="pdfPillOpen">Open in HueMark</button>
   </div>
 
+  <div id="pdfLocalBanner" class="shortcut-banner" hidden>
+    <span data-i18n="popupPdfLocal">This is a local PDF. Firefox doesn't let add-ons read local files, so open HueMark's viewer and choose the file there.</span>
+    <button id="pdfLocalOpenBtn" type="button" data-i18n="popupOpenPdfViewer">Open PDF viewer</button>
+  </div>
+
   <div class="option-pair">
     <label class="option-row">
       <input type="checkbox" id="wholeWordToggle" />
@@ -145,7 +150,7 @@
           <option value="never" data-i18n="popupPdfModeNever">Leave alone</option>
         </select>
       </label>
-      <p class="hint" data-i18n="popupHintPdfViewer">"Open PDF viewer" opens a tab where you can open a PDF file from your computer with the viewer's Open File button. PDFs opened from web links load in this viewer automatically; for PDFs already on your computer, enable "Allow access to file URLs" for HueMark in the browser's extension settings (Chrome/Edge).</p>
+      <p class="hint" data-i18n="popupHintPdfViewer">To highlight a PDF you open directly in the browser, turn on "Allow access to file URLs" for HueMark in the browser's extension settings. HueMark then shows an "Open in HueMark" pill on the PDF, or opens it automatically if you pick that option above. You can also click "Open PDF viewer" and choose a file with the viewer's Open File button.</p>
     </details>
     <details class="pdf-help" id="exportHelp">
       <summary data-i18n="popupExportHelpTitle">Export help</summary>
