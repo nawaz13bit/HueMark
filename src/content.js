@@ -1382,21 +1382,36 @@
       if (!rect.width || !rect.height) continue;
       const hash = src.includes("#") ? src.slice(src.indexOf("#")) : "";
       const frame = document.createElement("iframe");
-      frame.src = `${chrome.runtime.getURL("vendor/pdfjs/web/viewer.html")}?file=${encodeURIComponent(noHash(src))}${hash}`;
+      // The frame is created without a src attribute so the page cannot read the extension's
+      // per-install address from the DOM; it is navigated below once the background has issued the
+      // one-time token the viewer needs to run embedded (see background.js huemark:swapToken).
       frame.setAttribute("data-huemark-swap", "");
       frame.style.cssText = `display:block;border:0;width:${rect.width}px;height:${rect.height}px;`;
-      swaps.push({ orig: el, prevDisplay: el.style.getPropertyValue("display"), prevPriority: el.style.getPropertyPriority("display"), frame });
+      const swap = { orig: el, prevDisplay: el.style.getPropertyValue("display"), prevPriority: el.style.getPropertyPriority("display"), frame };
+      swaps.push(swap);
       el.style.setProperty("display", "none", "important");
       el.after(frame);
+      const viewerBase = `${chrome.runtime.getURL("vendor/pdfjs/web/viewer.html")}?file=${encodeURIComponent(noHash(src))}`;
+      try {
+        chrome.runtime.sendMessage({ type: "huemark:swapToken" }, (r) => {
+          void chrome.runtime.lastError;
+          if (!r?.token || !swaps.includes(swap)) { revertSwap(swap); return; }
+          try { frame.contentWindow.location.replace(`${viewerBase}&hm=${encodeURIComponent(r.token)}${hash}`); } catch (_) { revertSwap(swap); }
+        });
+      } catch (_) { revertSwap(swap); }
     }
   }
 
+  function revertSwap(s) {
+    const i = swaps.indexOf(s);
+    if (i >= 0) swaps.splice(i, 1);
+    s.frame.remove();
+    if (s.prevDisplay) s.orig.style.setProperty("display", s.prevDisplay, s.prevPriority);
+    else s.orig.style.removeProperty("display");
+  }
+
   function revertSwaps() {
-    for (const s of swaps.splice(0)) {
-      s.frame.remove();
-      if (s.prevDisplay) s.orig.style.setProperty("display", s.prevDisplay, s.prevPriority);
-      else s.orig.style.removeProperty("display");
-    }
+    for (const s of swaps.slice()) revertSwap(s);
   }
 
   function setTabOnLocal(on) {

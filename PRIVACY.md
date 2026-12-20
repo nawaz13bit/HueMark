@@ -26,6 +26,13 @@ HueMark does not collect, transmit, or sell any user data.
   or browsing history, and the list is cleared when a tab or the browser closes.
 - This data is stored **only on your own device**. It is never synced to a
   server, sent to HueMark's developer, or shared with any third party.
+- HueMark itself never sends your terms anywhere. While HueMark is switched on
+  in a tab, however, the highlights it adds to a page carry your search terms
+  in the page's own markup (a `data-huemark-term` attribute). Scripts that the
+  website itself runs on that page can read them, as they can read anything on
+  the page. Switch HueMark off for the tab to remove the highlights.
+- A small "donate prompt dismissed" flag is also kept in local storage if you
+  dismiss that prompt. It holds no personal data.
 - Uninstalling the extension removes this data.
 
 ## Copy matches and the clipboard

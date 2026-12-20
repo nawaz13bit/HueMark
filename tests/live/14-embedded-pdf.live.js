@@ -34,8 +34,13 @@ const page = (inner) => `<!doctype html><body><h1>Page text with a heron</h1>${i
     await setTabOn(ext, p, true);
     await t.check("tab ON: iframe, embed and object are each swapped", async () =>
       waitFor(async () => (await p.locator("iframe[data-huemark-swap]").count()) === 3, { timeout: 15000 }));
-    await t.check("swapped frames use the bundled viewer", async () =>
-      p.evaluate(() => [...document.querySelectorAll("iframe[data-huemark-swap]")].every((f) => f.src.includes("/vendor/pdfjs/web/viewer.html?file="))));
+    // The swapped iframes carry no src attribute (the page must not read the extension address);
+    // HueMark navigates them, so the viewer URL is visible only to Playwright's frame list.
+    await t.check("swapped frames use the bundled viewer", async () => {
+      const viewers = () => p.frames().filter((f) => f.url().includes("/vendor/pdfjs/web/viewer.html?file="));
+      return (await waitFor(async () => viewers().length === 3, { timeout: 15000 })) &&
+        await p.evaluate(() => [...document.querySelectorAll("iframe[data-huemark-swap]")].every((f) => !(f.getAttribute("src") || "").includes("-extension://")));
+    });
     await t.check("originals are hidden and swap keeps their size", async () =>
       p.evaluate(() => ["i", "e", "o"].every((id) => getComputedStyle(document.getElementById(id)).display === "none") &&
         // a plain <iframe> carries a 2px default border, so its footprint is 504x304

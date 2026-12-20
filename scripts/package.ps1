@@ -26,6 +26,11 @@ function New-HueMarkZip {
     $stage = Join-Path ([System.IO.Path]::GetTempPath()) "huemark-stage-$([guid]::NewGuid())"
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
+    # src/donate.js is gitignored but popup.html loads it; a clean checkout would ship a 404.
+    if (-not (Test-Path (Join-Path $root "src\donate.js"))) {
+        throw "src/donate.js is missing (popup.html loads it); restore it before packaging"
+    }
+
     $include = @("manifest.json", "src", "vendor", "icons", "_locales", "LICENSE")
     foreach ($item in $include) {
         $src = Join-Path $root $item
@@ -51,7 +56,21 @@ function New-HueMarkZip {
         if ($parsed.PSObject.Properties.Name -contains "browser_specific_settings") {
             throw "Failed to strip browser_specific_settings from the manifest"
         }
+        if (-not ($parsed.background.PSObject.Properties.Name -contains "service_worker")) {
+            throw "Chrome/Edge manifest lost background.service_worker"
+        }
         [System.IO.File]::WriteAllText($manifestPath, $text, (New-Object System.Text.UTF8Encoding($false)))
+    } else {
+        $ff = Get-Content (Join-Path $stage "manifest.json") -Raw | ConvertFrom-Json
+        if (-not ($ff.background.PSObject.Properties.Name -contains "scripts")) {
+            throw "Firefox manifest is missing background.scripts"
+        }
+        if (-not ($ff.PSObject.Properties.Name -contains "browser_specific_settings")) {
+            throw "Firefox manifest is missing browser_specific_settings"
+        }
+        if (-not $ff.browser_specific_settings.gecko.strict_min_version) {
+            throw "Firefox manifest is missing gecko.strict_min_version"
+        }
     }
 
     if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }

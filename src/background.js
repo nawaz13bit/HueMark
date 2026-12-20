@@ -336,6 +336,19 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
 // Done once per tab: a later switch-off in that tab is respected. Only tab ids are kept, never URLs.
 // The viewer page announces itself (content.js); the record survives a sleeping background worker.
 const VIEWER_SEEN_KEY = "huemark_viewer_seen";
+const SWAP_TOKENS_KEY = "huemark_swap_tokens";
+// Serialised read-modify-write of the token map: fn(tokens) returns [newTokens, result].
+let swapTokenChain = Promise.resolve();
+function withSwapTokens(fn) {
+  const run = swapTokenChain.then(async () => {
+    const d = await chrome.storage.session.get(SWAP_TOKENS_KEY);
+    const [next, result] = fn(d[SWAP_TOKENS_KEY] || {});
+    await chrome.storage.session.set({ [SWAP_TOKENS_KEY]: next });
+    return result;
+  });
+  swapTokenChain = run.catch(() => {});
+  return run;
+}
 async function viewerOpened(tabId) {
   const d = await chrome.storage.session.get(VIEWER_SEEN_KEY);
   const seen = d[VIEWER_SEEN_KEY] || [];
@@ -353,7 +366,10 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "huemark:getTabOn" || message?.type === "huemark:setTabOn") {
-    const tabId = typeof message.tabId === "number" ? message.tabId : sender.tab?.id;
+    // Only the popup page may name a tab (it is not a tab in the toolbar, but is when opened as one);
+    // a content script, on a web page or in the viewer, always means its own tab.
+    const fromPopup = (sender.url || "").startsWith(chrome.runtime.getURL("src/popup.html"));
+    const tabId = fromPopup && typeof message.tabId === "number" ? message.tabId : sender.tab?.id;
     if (sender.tab && sender.frameId > 0 && (sender.url || "").startsWith(chrome.runtime.getURL("vendor/pdfjs/web/viewer.html"))) {
       const tid = sender.tab.id, fid = sender.frameId;
       loadViewerFrames().then(() => {
@@ -382,6 +398,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "huemark:pdfPillOpen" && sender.tab && typeof message.url === "string" && /^(https?|file):/i.test(message.url)) {
     chrome.tabs.update(sender.tab.id, { url: `${chrome.runtime.getURL("vendor/pdfjs/web/viewer.html")}?file=${encodeURIComponent(message.url)}` });
     return;
+  }
+  // One-time tokens for a viewer HueMark frames into a page (content.js swapNativePdf). The viewer
+  // redeems its token here before loading; without one it refuses to run embedded, so a web page
+  // cannot frame the (web-accessible) viewer on a URL of its choosing. Kept in session storage so
+  // they survive the worker sleeping, and they expire after a minute.
+  if (message?.type === "huemark:swapToken" && sender.tab) {
+    const token = crypto.randomUUID();
+    const now = Date.now();
+    withSwapTokens((tokens) => {
+      const live = Object.fromEntries(Object.entries(tokens).filter(([, t]) => now - t < 60000));
+      live[token] = now;
+      return [live, null];
+    }).then(() => sendResponse({ token }), () => sendResponse({}));
+    return true;
+  }
+  if (message?.type === "huemark:viewerCheck" && sender.tab && typeof message.token === "string" && (sender.url || "").startsWith(chrome.runtime.getURL("vendor/pdfjs/web/viewer.html"))) {
+    withSwapTokens((tokens) => {
+      const t = tokens[message.token];
+      const ok = typeof t === "number" && Date.now() - t < 60000;
+      delete tokens[message.token];
+      return [tokens, ok];
+    }).then((ok) => sendResponse({ ok }), () => sendResponse({ ok: false }));
+    return true;
   }
   if (message?.type === "huemark:nativePdfFrame" &&sender.tab && typeof message.url === "string") {
     // A frame holds a PDF drawn by the browser's own viewer: let every frame of the tab know,

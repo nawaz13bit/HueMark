@@ -149,7 +149,11 @@ async function runExport(ext, probe, names) {
       return !!reached;
     });
     await t.check("long PDF: DOM marks are fewer than 80 (proves not all pages are rendered)", async () => {
-      const n = await long.evaluate(() => document.querySelectorAll("#viewer .textLayer mark.huemark-highlight").length);
+      // The whole-document count can reach 80 before PDF.js has drawn and highlighted the first
+      // visible page; give the rendered marks a moment to appear instead of racing them.
+      const count = () => long.evaluate(() => document.querySelectorAll("#viewer .textLayer mark.huemark-highlight").length);
+      await waitFor(async () => (await count()) > 0, { timeout: 8000, interval: 150 });
+      const n = await count();
       if (!(n < 80)) console.log("  marks:", n);
       return n > 0 && n < 80;
     });

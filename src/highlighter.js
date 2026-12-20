@@ -47,7 +47,11 @@ function wildcardToSource(term) {
     if (ch === "\\" && i + 1 < term.length) {
       out += escapeRegExp(term[++i]);
     } else if (ch === "*") {
-      out += `${WORD_CHAR}*`;
+      // Runs of stars are one star, and a star spans at most 64 characters: an unbounded
+      // star retries from every position in a long unbroken string (quadratic), and several
+      // stars in one term multiply that.
+      while (term[i + 1] === "*") i++;
+      out += `${WORD_CHAR}{0,64}`;
     } else if (ch === "?") {
       out += WORD_CHAR;
     } else {

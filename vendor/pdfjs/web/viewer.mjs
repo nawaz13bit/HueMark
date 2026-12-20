@@ -654,7 +654,7 @@ const defaultOptions = new Map([["allowedGlobalEvents", {
   value: true,
   kind: OptionKind.VIEWER + OptionKind.PREFERENCE
 }], ["enableScripting", {
-  value: true,
+  value: false,
   kind: OptionKind.VIEWER + OptionKind.PREFERENCE
 }], ["enableSelectionRendering", {
   value: true,
@@ -19379,6 +19379,10 @@ const PDFViewerApplication = {
     file = params.get("file") ?? AppOptions.get("defaultUrl");
     file = URL.parse(file)?.href ?? file.replaceAll("#", "%23");
     validateFileURL(file);
+    if (window !== window.top && !(await huemarkEmbedAllowed(params.get("hm")))) {
+      document.documentElement.textContent = "";
+      throw new Error("HueMark: viewer refused to load inside a page it did not open it in.");
+    }
     const fileInput = this._openFileInput = document.createElement("input");
     fileInput.id = "fileInput";
     fileInput.hidden = true;
@@ -20575,12 +20579,36 @@ initCom(PDFViewerApplication);
 PDFPrintServiceFactory.initGlobals(PDFViewerApplication);
 {
   // HueMark: the generic pdf.js dist's cross-origin guard exists because a
-  // *hosted* viewer page can be embedded/linked by any third-party site and
-  // pointed at an arbitrary ?file= URL (SSRF/XSS surface). Our viewer isn't
-  // hosted or embeddable that way - it's only reachable via HueMark's own
-  // declarativeNetRequest redirect (background.js), so the file origin is
-  // always the page the user actually navigated to. Skip the check.
-  var validateFileURL = function (file) {};
+  // *hosted* viewer page can be linked by any third-party site and pointed at
+  // an arbitrary ?file= URL. Ours must load PDFs from any site (HueMark opens it
+  // on the PDF the user navigated to), so the same-origin check is replaced by:
+  //  - a scheme allowlist (http, https, file, blob), and
+  //  - for a viewer embedded in a page, a one-time token that only HueMark's
+  //    content script can obtain from the background (see huemarkEmbedAllowed),
+  //    so a web page cannot frame the viewer on a URL of its choosing.
+  // The viewer is web-accessible, so it is NOT unreachable from web pages.
+  var validateFileURL = function (file) {
+    // An empty address, or a relative one such as pdf.js's built-in defaultUrl, is not parseable as
+    // an absolute URL and resolves inside the extension itself, so it is harmless.
+    const scheme = URL.parse(file)?.protocol;
+    if (scheme && scheme !== "http:" && scheme !== "https:" && scheme !== "file:" && scheme !== "blob:") {
+      throw new Error("HueMark: unsupported PDF address.");
+    }
+  };
+  var huemarkEmbedAllowed = async function (token) {
+    if (typeof token !== "string" || !token) {
+      return false;
+    }
+    try {
+      const r = await chrome.runtime.sendMessage({
+        type: "huemark:viewerCheck",
+        token
+      });
+      return !!r?.ok;
+    } catch (_) {
+      return false;
+    }
+  };
   var onFileInputChange = function (evt) {
     if (this.pdfViewer?.isInPresentationMode) {
       return;

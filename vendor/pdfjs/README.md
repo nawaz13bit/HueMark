@@ -12,7 +12,10 @@ Only what the viewer needs at runtime is kept:
 
 ## Patches applied to `web/viewer.mjs`
 
-1. **`validateFileURL` neutered** (search for `HueMark:` comment near the function). Upstream throws if the `?file=` URL's origin doesn't match the viewer's own origin — a guard meant for the *hosted*, publicly-embeddable PDF.js viewer (stops third-party sites from pointing it at an arbitrary cross-origin URL, an SSRF/XSS mitigation). HueMark's viewer is never hosted or embeddable that way: it's only reachable via `background.js`'s own `declarativeNetRequest` redirect, and by design the PDF's origin is always different from the extension's origin (it's whatever site the user navigated to). The function body was replaced with a no-op.
+1. **`validateFileURL` replaced** (search for `HueMark:` comment near the function). Upstream throws if the `?file=` URL's origin doesn't match the viewer's own origin. That cannot work here: the PDF is always on another site. The viewer is also web-accessible, so any page could link or frame it on a URL of its choosing. HueMark's replacement does two things:
+   - `validateFileURL` only accepts http, https, file and blob addresses (an empty address is fine: the "choose a PDF" flow).
+   - In `run()`, a viewer embedded in a page (`window !== window.top`) must carry a one-time `hm=` token that HueMark's content script got from the background (`huemark:swapToken`) and that the viewer redeems with `huemark:viewerCheck`. Without a valid token the page is blanked and loading stops.
+   - `enableScripting` now defaults to `false` (HueMark does not run PDF JavaScript actions).
 
 2. **`web/viewer.html`**: CSP relaxed to `style-src 'self' 'unsafe-inline'` and `connect-src * file: blob: data:`, plus the HueMark `<script>` block before `</body>`. The viewer's toolbar and menus are stock; HueMark adds nothing to them.
 
@@ -21,6 +24,6 @@ Only what the viewer needs at runtime is kept:
 When updating to a newer PDF.js release:
 1. Download the **generic** dist build (not the Firefox-specific one).
 2. Copy over the trimmed file set above.
-3. Re-apply the `validateFileURL` no-op patch.
+3. Re-apply the `validateFileURL` / embed-token patch and the `enableScripting: false` default.
 4. Confirm `web/viewer.mjs`'s `AppOptions.sandboxBundleSrc` default (`../build/pdf.sandbox.mjs`) still resolves relative to `build/` — copy `pdf.sandbox.mjs` too, it's easy to miss since it's only needed for PDFs with embedded scripting/AcroForms.
 5. Re-check `web/viewer.html`'s CSP meta tag still permits `worker-src 'self' blob:` (needed for the sandbox worker) and still has HueMark's `<script src="../../../src/pdf-picker.js">` / `highlighter.js` / `exporter.js` / `content.js` tags before `</body>`.

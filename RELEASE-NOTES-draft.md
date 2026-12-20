@@ -2,7 +2,7 @@
 
 Covers everything since the published 0.2.0 (`git log 485f419..HEAD`, 7 commits, 18 to 19 Dec 2026). Not published.
 
-**Upgrading from 0.2.0:** no new permissions. The PDF setting now defaults to **Ask me**, so PDF links no longer open in HueMark by themselves unless you pick "Open in HueMark" in the popup.
+**Upgrading from 0.2.0:** one new permission, `webRequest`. It is used only to recognise PDFs served without ".pdf" in the address (it reads the Content-Type header; nothing is stored or sent), so the browser may ask you to approve the update. The PDF setting now defaults to **Ask me**, so PDF links no longer open in HueMark by themselves unless you pick "Open in HueMark" in the popup.
 
 ## New
 - **Ask before opening PDFs.** The PDF setting has a third choice, "Ask me" (the new default). A PDF that opens in the browser's own viewer shows a small dismissable "Open in HueMark?" pill instead of being redirected. "Open in HueMark" keeps the automatic behaviour; "Leave alone" does nothing.
@@ -22,7 +22,14 @@ Covers everything since the published 0.2.0 (`git log 485f419..HEAD`, 7 commits,
 - **Popup layout in Firefox.** The popup no longer scrolls sideways when Firefox shows a vertical scrollbar in the panel.
 - **Help text** for PDFs (opening, dropping, pasting a link, whole-document counts) and for pages that only draw what is on screen, in all 13 interface languages. The new translations are machine-written and have not been reviewed by native speakers.
 - **Docs:** README and store listing updated.
-- **Test suites** extended to 459 checks in 18 Chromium suites plus 41 Firefox checks.
+- **Test suites** extended to 490 checks in 19 Chromium suites plus 41 Firefox checks.
+
+## Security and privacy fixes
+- **The PDF viewer can no longer be framed by a web page on a URL of its choosing.** A viewer embedded in a page now needs a one-time token that only HueMark issues. Only http, https, file and blob addresses are accepted. PDF JavaScript actions are off. The per-install Firefox address is no longer written into pages.
+- **Only the popup can name a tab** when switching HueMark on or off; a content script now always means its own tab.
+- **Wildcards:** repeated `*` are merged and one `*` spans at most 64 characters, so terms like `*ing` no longer freeze a tab on very long unbroken text.
+- **Privacy policy** now says that highlights carry your terms in the page's markup (`data-huemark-term`), which the site's own scripts can read.
+- **Firefox:** the add-on now requires Firefox 140 or newer, which has the storage and permission features HueMark uses.
 
 ## Bug fixes
 - **PDF word count.** The popup counter in a PDF could stay at the number of pages already drawn and not update after typing a term, and the arrows could not reach matches on pages that had not been drawn. Both now use the whole-document scan, and typing refreshes them straight away.
