@@ -6,7 +6,7 @@ Covers everything since the published 0.2.0 (`git log 485f419..HEAD`, 7 commits,
 
 ## New
 - **Ask before opening PDFs.** The PDF setting has a third choice, "Ask me" (the new default). A PDF that opens in the browser's own viewer shows a small dismissable "Open in HueMark?" pill instead of being redirected. "Open in HueMark" keeps the automatic behaviour; "Leave alone" does nothing.
-- **PDFs embedded in a page** (`<iframe>`, `<embed>`, `<object>`) are highlighted too. While HueMark is on for the tab they are swapped for HueMark's viewer, and restored when you switch off. Counts, next/previous and Copy matches include them.
+- **PDFs embedded in a page** (`<iframe>`, `<embed>`, `<object>`) are highlighted too. While HueMark is on for the tab they are swapped for HueMark's viewer, and restored when you switch off. Counts, next/previous and Copy matches include them. Chrome and Edge only: Firefox's built-in PDF viewer is closed to add-ons, so on Firefox an embedded PDF is left as it is (not highlighted).
 - **HueMark's PDF viewer opens switched on**, so words highlight right away. A toolbar "Open" button opens a PDF from inside the viewer.
 - **Firefox and PDFs.** Firefox's own PDF viewer is closed to add-ons, so:
   - Online PDFs: use the "Open in HueMark" banner in the extension popup.

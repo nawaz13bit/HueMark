@@ -8,7 +8,7 @@ const { Builder, By } = require("selenium-webdriver");
 const firefox = require("selenium-webdriver/firefox");
 const { createRunner, waitFor, startServer, makePdf, mkTerms } = require("../live/lib");
 
-const EXT = path.resolve(__dirname, "..", "..");
+const EXT = process.env.HUEMARK_EXT ? path.resolve(process.env.HUEMARK_EXT) : path.resolve(__dirname, "..", "..");
 const UUID = "5f1b0c52-3a77-4c1e-9f0a-2b6f2a9d7c11";
 const POPUP = `moz-extension://${UUID}/src/popup.html`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -54,6 +54,7 @@ async function openExtTab(d, url) {
     ["Page one talks about the heron and the egret.", "A second line with no hit."],
     ["Page two: egret again, and a Heron."],
   ]) };
+  pages["/embed"] = `<!doctype html><html><head><meta charset="utf-8"><title>embed</title></head><body><p>A page with an embedded PDF.</p><iframe id="pdf" src="/doc.pdf" width="600" height="400"></iframe></body></html>`;
   pages["/long.pdf"] = { type: "application/pdf", body: makePdf(Array.from({ length: 40 }, (_, i) =>
     [`Page ${i + 1}: the heron stands here.`, "A second heron line and an egret."])) };
   const opts = new firefox.Options();
@@ -68,7 +69,7 @@ async function openExtTab(d, url) {
     await d.installAddon(EXT, true);
     await sleep(2500);
     const site = await d.getWindowHandle();
-    const popup = await openExtTab(d, POPUP);
+    let popup = await openExtTab(d, POPUP);
     await t.check("add-on loads; popup has chrome/browser APIs", async () =>
       (await run("return !!(chrome.storage && browser.storage)")) === true);
 
@@ -449,8 +450,24 @@ async function openExtTab(d, url) {
         (await run("return document.getElementById('huemarkChooseBox') === null")), { timeout: 15000, interval: 300 }));
     });
     try { require("fs").unlinkSync(localPdfPath); } catch (_) {}
+
+    // ---- a PDF embedded in a page: does HueMark swap in its own viewer (and hide the extension address)?
+    // Earlier sections reloaded/replaced the popup tab, so its old handle is stale: open a fresh one.
+    await d.switchTo().window((await d.getAllWindowHandles())[0]);
+    popup = await openExtTab(d, POPUP);
+    await d.switchTo().newWindow("tab");
+    await d.get(srv.url("/embed"));
+    await tabOn(true, "/embed");
+    // Known limitation (same in 0.2.0): Firefox's built-in PDF viewer is closed to add-ons, so an embedded
+    // PDF is NOT swapped. This pins that: the page must be left untouched, with no extension address in it.
+    await sleep(6000);
+    await t.check("embedded pdf (Firefox limitation): not swapped, page left untouched", async () =>
+      (await run("return document.querySelectorAll('iframe[data-huemark-swap]').length")) === 0 &&
+      (await run("return document.getElementById('pdf').getAttribute('src')")) === "/doc.pdf");
+    await t.check("embedded pdf (Firefox limitation): no extension address anywhere in the page", async () =>
+      !(await run("return document.documentElement.outerHTML")).includes("moz-extension://"));
   } catch (e) {
-    console.log("HARNESS ERROR", e && e.message);
+    console.log("HARNESS ERROR", e && e.stack);
     process.exitCode = 1;
   }
   const ok = t.summary();
