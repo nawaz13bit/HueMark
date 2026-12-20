@@ -1,6 +1,6 @@
 {
   "extName": { "message": "HueMark - Surligneur multi-mots" },
-  "extDescription": { "message": "Recherchez et surlignez plusieurs mots à la fois, dans différentes couleurs, sur n'importe quelle page - y compris le contenu chargé dynamiquement et les PDF." },
+  "extDescription": { "message": "Recherchez et surlignez plusieurs mots à la fois, en couleurs, sur toute page, y compris le contenu dynamique et les PDF." },
   "actionTitle": { "message": "HueMark" },
   "commandCycleWord": { "message": "Sélectionner le mot suivant" },
   "commandJumpPrev": { "message": "Aller à la correspondance précédente" },

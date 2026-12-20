@@ -1,6 +1,6 @@
 {
   "extName": { "message": "HueMark - Evidenziatore multi-parola" },
-  "extDescription": { "message": "Cerca ed evidenzia più parole contemporaneamente, con colori diversi, su qualsiasi pagina, compreso il contenuto caricato dinamicamente e i PDF." },
+  "extDescription": { "message": "Cerca ed evidenzia più parole insieme, in colori diversi, su qualsiasi pagina, anche con contenuti dinamici e PDF." },
   "actionTitle": { "message": "HueMark" },
   "commandCycleWord": { "message": "Seleziona la parola successiva" },
   "commandJumpPrev": { "message": "Vai alla corrispondenza precedente" },

@@ -1,6 +1,6 @@
 {
   "extName": { "message": "HueMark - Resaltador multipalabra" },
-  "extDescription": { "message": "Busca y resalta varias palabras a la vez, en distintos colores, en cualquier página, incluido el contenido cargado dinámicamente y los PDF." },
+  "extDescription": { "message": "Busca y resalta varias palabras a la vez, en distintos colores, en cualquier página, incluido el contenido dinámico y los PDF." },
   "actionTitle": { "message": "HueMark" },
   "commandCycleWord": { "message": "Seleccionar la siguiente palabra" },
   "commandJumpPrev": { "message": "Ir a la coincidencia anterior" },

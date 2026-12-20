@@ -1,6 +1,6 @@
 {
   "extName": { "message": "HueMark - Mehrwort-Markierer" },
-  "extDescription": { "message": "Mehrere Wörter gleichzeitig suchen und in verschiedenen Farben auf jeder Seite hervorheben - auch bei dynamisch geladenen Inhalten und PDFs." },
+  "extDescription": { "message": "Mehrere Wörter gleichzeitig suchen und farbig hervorheben - auf jeder Seite, auch bei dynamischen Inhalten und PDFs." },
   "actionTitle": { "message": "HueMark" },
   "commandCycleWord": { "message": "Nächstes Wort auswählen" },
   "commandJumpPrev": { "message": "Zur vorherigen Übereinstimmung springen" },

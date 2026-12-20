@@ -1,6 +1,6 @@
 {
   "extName": { "message": "HueMark - Marcador de múltiplas palavras" },
-  "extDescription": { "message": "Pesquise e destaque várias palavras ao mesmo tempo, em cores diferentes, em qualquer página - incluindo conteúdo carregado dinamicamente e PDFs." },
+  "extDescription": { "message": "Pesquise e destaque várias palavras de uma vez, em cores diferentes, em qualquer página, inclusive conteúdo dinâmico e PDFs." },
   "actionTitle": { "message": "HueMark" },
   "commandCycleWord": { "message": "Selecionar a próxima palavra" },
   "commandJumpPrev": { "message": "Ir para a correspondência anterior" },
