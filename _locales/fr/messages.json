@@ -36,6 +36,7 @@
   "pdfLinkPlaceholder": { "message": "Ou collez un lien vers un PDF" },
   "pdfLinkFailed": { "message": "Impossible d’ouvrir ce lien. Vérifiez l’adresse et réessayez." },
   "termBadRegex": { "message": "Ce motif ne surlignera rien : ce n’est pas une expression régulière valide, ou il pourrait figer la page." },
+  "popupHintRendered": { "message": "Sur les pages qui ne dessinent que ce qui est à l’écran (longs fils, grands tableaux, certaines applications web), HueMark ne peut surligner et compter que ce que la page a déjà affiché. Les PDF sont lus en entier." },
   "pdfPillText": { "message": "Surligner les mots-clés dans ce PDF ?" },
   "pdfPillOpen": { "message": "Ouvrir dans HueMark" },
   "pdfPillDismiss": { "message": "Pas maintenant" },

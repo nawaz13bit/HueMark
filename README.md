@@ -68,6 +68,17 @@ Works on any page whose text lives in the real DOM (the vast majority of the
 web), and on PDFs through the bundled viewer. Counts on pages that render
 only what is on screen reflect what is currently in the page.
 
+## Known limitation: pages that only render what is on screen
+
+Some sites draw only the part of the page you can see: long feeds, big tables,
+chat logs and many web apps add and remove content as you scroll (virtualized
+lists). HueMark highlights and counts what is in the page right now, so words
+in content the page has not drawn yet are not highlighted, not counted, and
+cannot be jumped to. As you scroll, newly drawn content is highlighted, and
+the count and the next/previous arrows follow what the page has drawn so far.
+PDFs are different: HueMark reads the whole document, so the count covers every
+page and the arrows reach pages that are not on screen yet.
+
 ## Known limitation: canvas-rendered apps (Google Docs, Google Sheets)
 
 Google Docs and Sheets don't render their content as DOM text — the document

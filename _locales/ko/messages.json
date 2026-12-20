@@ -36,6 +36,7 @@
   "pdfLinkPlaceholder": { "message": "또는 PDF 링크를 붙여넣으세요" },
   "pdfLinkFailed": { "message": "이 링크를 열 수 없습니다. 주소를 확인하고 다시 시도하세요." },
   "termBadRegex": { "message": "이 패턴은 아무것도 강조하지 않습니다. 올바른 정규식이 아니거나 페이지를 멈추게 할 수 있습니다." },
+  "popupHintRendered": { "message": "화면에 보이는 부분만 그리는 페이지(긴 피드, 큰 표, 일부 웹 앱)에서는 HueMark가 지금까지 페이지가 그린 내용만 강조하고 셀 수 있습니다. PDF는 전체를 읽습니다." },
   "pdfPillText": { "message": "이 PDF에서 키워드를 강조할까요?" },
   "pdfPillOpen": { "message": "HueMark에서 열기" },
   "pdfPillDismiss": { "message": "나중에" },

@@ -36,6 +36,7 @@
   "pdfLinkPlaceholder": { "message": "Oder Link zu einem PDF einfügen" },
   "pdfLinkFailed": { "message": "Dieser Link konnte nicht geöffnet werden. Prüfen Sie die Adresse und versuchen Sie es erneut." },
   "termBadRegex": { "message": "Dieses Muster hebt nichts hervor: Es ist kein gültiger regulärer Ausdruck oder könnte die Seite einfrieren." },
+  "popupHintRendered": { "message": "Auf Seiten, die nur das auf dem Bildschirm Sichtbare darstellen (lange Feeds, große Tabellen, manche Web-Apps), kann HueMark nur hervorheben und zählen, was die Seite bisher gezeichnet hat. PDFs werden vollständig gelesen." },
   "pdfPillText": { "message": "Stichwörter in diesem PDF hervorheben?" },
   "pdfPillOpen": { "message": "In HueMark öffnen" },
   "pdfPillDismiss": { "message": "Jetzt nicht" },

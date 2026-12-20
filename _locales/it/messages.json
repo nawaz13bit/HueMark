@@ -36,6 +36,7 @@
   "pdfLinkPlaceholder": { "message": "Oppure incolla il link a un PDF" },
   "pdfLinkFailed": { "message": "Impossibile aprire questo link. Controlla l’indirizzo e riprova." },
   "termBadRegex": { "message": "Questo schema non evidenzierà nulla: non è un’espressione regolare valida oppure potrebbe bloccare la pagina." },
+  "popupHintRendered": { "message": "Nelle pagine che disegnano solo ciò che è sullo schermo (feed lunghi, tabelle grandi, alcune app web), HueMark può evidenziare e contare solo ciò che la pagina ha disegnato finora. I PDF vengono letti per intero." },
   "pdfPillText": { "message": "Evidenziare le parole chiave in questo PDF?" },
   "pdfPillOpen": { "message": "Apri in HueMark" },
   "pdfPillDismiss": { "message": "Non ora" },

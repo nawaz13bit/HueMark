@@ -36,6 +36,7 @@
   "pdfLinkPlaceholder": { "message": "或貼上 PDF 連結" },
   "pdfLinkFailed": { "message": "無法開啟此連結。請檢查網址後再試一次。" },
   "termBadRegex": { "message": "此模式不會醒目提示任何內容：它不是有效的正規表示式，或可能使頁面當機。" },
+  "popupHintRendered": { "message": "對於只繪製畫面上可見內容的頁面（長動態消息、大型表格、部分網頁應用程式），HueMark 只能醒目提示並統計頁面目前已繪製的內容。PDF 會被完整讀取。" },
   "pdfPillText": { "message": "要在此 PDF 中醒目標示關鍵字嗎？" },
   "pdfPillOpen": { "message": "在 HueMark 中開啟" },
   "pdfPillDismiss": { "message": "暫不" },

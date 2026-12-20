@@ -133,6 +133,7 @@
   "pdfLinkPlaceholder": { "message": "Or paste a link to a PDF" },
   "pdfLinkFailed": { "message": "Couldn't open that link. Check the address and try again." },
   "termBadRegex": { "message": "This pattern won't highlight anything: it isn't a valid regular expression, or it could freeze the page." },
+  "popupHintRendered": { "message": "On pages that only draw what is on screen (long feeds, big tables, some web apps), HueMark can only highlight and count what the page has drawn so far. PDFs are read in full." },
   "pdfPillText": { "message": "Highlight keywords in this PDF?" },
   "pdfPillOpen": { "message": "Open in HueMark" },
   "pdfPillDismiss": { "message": "Not now" },

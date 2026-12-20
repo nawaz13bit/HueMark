@@ -36,6 +36,7 @@
   "pdfLinkPlaceholder": { "message": "またはPDFのリンクを貼り付け" },
   "pdfLinkFailed": { "message": "このリンクを開けませんでした。アドレスを確認して、もう一度お試しください。" },
   "termBadRegex": { "message": "このパターンは何もハイライトしません。正規表現として無効か、ページがフリーズする可能性があります。" },
+  "popupHintRendered": { "message": "画面に表示されている部分だけを描画するページ（長いフィード、大きな表、一部のウェブアプリ）では、HueMark がハイライトして数えられるのは、ページがこれまでに描画した範囲だけです。PDF は全体を読み取ります。" },
   "pdfPillText": { "message": "このPDFのキーワードをハイライトしますか？" },
   "pdfPillOpen": { "message": "HueMarkで開く" },
   "pdfPillDismiss": { "message": "今はしない" },
