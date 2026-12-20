@@ -34,6 +34,8 @@
   "popupPdfLocal": { "message": "यह एक लोकल PDF है। Firefox ऐड-ऑन को लोकल फ़ाइलें पढ़ने नहीं देता, इसलिए HueMark का व्यूअर खोलें और वहीं फ़ाइल चुनें।" },
   "pdfChoosePrompt": { "message": "PDF चुनें या उसे यहाँ छोड़ें" },
   "pdfLinkPlaceholder": { "message": "या PDF का लिंक पेस्ट करें" },
+  "pdfLinkFailed": { "message": "यह लिंक नहीं खुल सका। पता जाँचें और फिर से प्रयास करें।" },
+  "termBadRegex": { "message": "यह पैटर्न कुछ भी हाइलाइट नहीं करेगा: यह मान्य रेगुलर एक्सप्रेशन नहीं है, या पेज को फ़्रीज़ कर सकता है।" },
   "pdfPillText": { "message": "इस PDF में कीवर्ड हाइलाइट करें?" },
   "pdfPillOpen": { "message": "HueMark में खोलें" },
   "pdfPillDismiss": { "message": "अभी नहीं" },

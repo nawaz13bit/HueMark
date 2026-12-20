@@ -257,7 +257,8 @@ input.switch:focus-visible {
   border-color: var(--accent);
 }
 
-.term-box.duplicate .text-box {
+.term-box.duplicate .text-box,
+.term-box.badregex .text-box {
   border-color: var(--remove-hover);
 }
 

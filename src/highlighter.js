@@ -125,9 +125,15 @@ function foldWithIndexes(text) {
 
 // Whether a term compiles - lets the popup flag a broken /regex/ instead of
 // it silently never matching.
+// A repeated group that is itself just one repeated item, like (a+)+ , (.*)* or ([a-z]+)* : the
+// classic way to make a regex backtrack for minutes and freeze the page. Rejected up front, because a
+// running regex can't be interrupted. (Keep in sync with regexProblem in popup.js.)
+const RISKY_REPEAT = /\((?:\?:)?(?:\\.|\[(?:[^\]\\]|\\.)*\]|[^()\\|[])(?:[+*]|\{\d+,\d*\})\??\)(?:[+*]|\{\d+,\d*\})/;
+
 function isValidTerm(term) {
   const src = regexSourceOf(term.trim());
   if (src === null) return true;
+  if (RISKY_REPEAT.test(src)) return false;
   try {
     new RegExp(src, "u");
     return true;

@@ -454,6 +454,17 @@ function focusBoxFor(entry) {
   box?.querySelector("input[type=text]")?.focus();
 }
 
+// True for a /regex/ term that will not highlight: it doesn't compile, or it is the kind of nested
+// repeat that can freeze a page ((a+)+ and friends). Mirrors isValidTerm in highlighter.js, which
+// the popup does not load.
+const RISKY_REPEAT = /\((?:\?:)?(?:\\.|\[(?:[^\]\\]|\\.)*\]|[^()\\|[])(?:[+*]|\{\d+,\d*\})\??\)(?:[+*]|\{\d+,\d*\})/;
+function regexProblem(term) {
+  const m = /^\/(.+)\/$/.exec(term.trim());
+  if (!m) return false;
+  if (RISKY_REPEAT.test(m[1])) return true;
+  try { new RegExp(m[1], "u"); return false; } catch { return true; }
+}
+
 function removeBox(entry) {
   const idx = terms.indexOf(entry);
   if (idx === -1) return;
@@ -491,7 +502,13 @@ function makeBox(entry) {
   text.type = "text";
   text.placeholder = chrome.i18n.getMessage("termPlaceholder");
   text.value = entry.term || "";
+  const refreshRegexFlag = () => {
+    const bad = regexProblem(text.value);
+    box.classList.toggle("badregex", bad);
+    text.title = bad ? chrome.i18n.getMessage("termBadRegex") : "";
+  };
   text.addEventListener("input", () => {
+    refreshRegexFlag();
     entry.term = text.value;
     box.dataset.term = text.value.trim();
     minusBtn.disabled = text.value.trim().length === 0;
@@ -517,6 +534,7 @@ function makeBox(entry) {
   });
 
   textWrap.append(text);
+  refreshRegexFlag();
 
   const navWrap = document.createElement("div");
   navWrap.className = "nav-box";

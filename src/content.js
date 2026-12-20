@@ -1555,8 +1555,11 @@
       // also what lets Firefox users get the bar back after manually
       // opening the popup from the toolbar icon, since Firefox has no API
       // for background.js to open it programmatically (see background.js).
+      // Only when the tab is switched on: on a tab that is off there is nothing to navigate, so a
+      // dimmed 0/0 bar would just be clutter. It still appears as soon as the tab is switched on.
       barClosed = false;
-      syncBarWords();
+      if (tabOn) syncBarWords();
+      else if (barHost) barHost.style.display = "none";
     });
   });
 

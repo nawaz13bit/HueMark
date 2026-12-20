@@ -34,6 +34,8 @@
   "popupPdfLocal": { "message": "Ceci est un PDF local. Firefox n'autorise pas les modules à lire les fichiers locaux : ouvrez la visionneuse HueMark et choisissez le fichier à cet endroit." },
   "pdfChoosePrompt": { "message": "Choisissez un PDF ou déposez-le ici" },
   "pdfLinkPlaceholder": { "message": "Ou collez un lien vers un PDF" },
+  "pdfLinkFailed": { "message": "Impossible d’ouvrir ce lien. Vérifiez l’adresse et réessayez." },
+  "termBadRegex": { "message": "Ce motif ne surlignera rien : ce n’est pas une expression régulière valide, ou il pourrait figer la page." },
   "pdfPillText": { "message": "Surligner les mots-clés dans ce PDF ?" },
   "pdfPillOpen": { "message": "Ouvrir dans HueMark" },
   "pdfPillDismiss": { "message": "Pas maintenant" },

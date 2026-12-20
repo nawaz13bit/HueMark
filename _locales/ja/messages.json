@@ -34,6 +34,8 @@
   "popupPdfLocal": { "message": "ローカルのPDFです。Firefoxではアドオンがローカルファイルを読み取れないため、HueMarkのビューアを開き、そこでファイルを選んでください。" },
   "pdfChoosePrompt": { "message": "PDFを選択するか、ここにドロップしてください" },
   "pdfLinkPlaceholder": { "message": "またはPDFのリンクを貼り付け" },
+  "pdfLinkFailed": { "message": "このリンクを開けませんでした。アドレスを確認して、もう一度お試しください。" },
+  "termBadRegex": { "message": "このパターンは何もハイライトしません。正規表現として無効か、ページがフリーズする可能性があります。" },
   "pdfPillText": { "message": "このPDFのキーワードをハイライトしますか？" },
   "pdfPillOpen": { "message": "HueMarkで開く" },
   "pdfPillDismiss": { "message": "今はしない" },

@@ -34,6 +34,8 @@
   "popupPdfLocal": { "message": "Das ist ein lokales PDF. Firefox erlaubt Add-ons nicht, lokale Dateien zu lesen. Öffne den HueMark-Viewer und wähle die Datei dort aus." },
   "pdfChoosePrompt": { "message": "PDF auswählen oder hier ablegen" },
   "pdfLinkPlaceholder": { "message": "Oder Link zu einem PDF einfügen" },
+  "pdfLinkFailed": { "message": "Dieser Link konnte nicht geöffnet werden. Prüfen Sie die Adresse und versuchen Sie es erneut." },
+  "termBadRegex": { "message": "Dieses Muster hebt nichts hervor: Es ist kein gültiger regulärer Ausdruck oder könnte die Seite einfrieren." },
   "pdfPillText": { "message": "Stichwörter in diesem PDF hervorheben?" },
   "pdfPillOpen": { "message": "In HueMark öffnen" },
   "pdfPillDismiss": { "message": "Jetzt nicht" },

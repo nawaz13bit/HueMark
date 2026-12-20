@@ -53,19 +53,35 @@
   input.setAttribute("aria-label", input.placeholder);
   go.style.cssText = "padding:0 16px;font:600 18px system-ui,sans-serif;border:1px solid #888;border-radius:8px;background:#fff;color:#222;cursor:pointer;";
   form.append(input, go);
+  const err = document.createElement("div");
+  err.id = "huemarkLinkError";
+  err.setAttribute("role", "alert");
+  err.style.cssText = "display:none;padding:8px 12px;font:13px system-ui,sans-serif;border-radius:8px;background:#fde8e8;color:#8a1c1c;";
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     let url;
     try { url = new URL(input.value.trim()); } catch { return; }
     if (url.protocol !== "http:" && url.protocol !== "https:") return;
-    location.href = `${location.pathname}?file=${encodeURIComponent(url.href)}`;
+    const app = window.PDFViewerApplication;
+    if (!app?.open) { location.href = `${location.pathname}?file=${encodeURIComponent(url.href)}`; return; }
+    err.style.display = "none";
+    // Open in place: on failure the overlay (and the typed link) stays so the address can be fixed.
+    // On success the overlay goes away by itself (documentloaded) and the address is kept for reloads.
+    app.open({ url: url.href }).then(
+      () => history.replaceState(null, "", `${location.pathname}?file=${encodeURIComponent(url.href)}`),
+      () => {
+        err.textContent = chrome.i18n.getMessage("pdfLinkFailed") || "Couldn't open that link. Check the address and try again.";
+        err.style.display = "block";
+        input.focus();
+      }
+    );
   });
 
   const box = document.createElement("div");
   box.id = "huemarkChooseBox";
   box.style.cssText = "position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:100000;" +
     "display:flex;flex-direction:column;align-items:stretch;gap:12px;width:min(420px,90vw);";
-  box.append(btn, form);
+  box.append(btn, form, err);
   document.body.appendChild(box);
   const hide = () => box.remove();
   let tries = 0;

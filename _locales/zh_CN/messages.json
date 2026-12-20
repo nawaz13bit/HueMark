@@ -34,6 +34,8 @@
   "popupPdfLocal": { "message": "这是本地 PDF。Firefox 不允许附加组件读取本地文件，请打开 HueMark 查看器并在其中选择该文件。" },
   "pdfChoosePrompt": { "message": "选择 PDF，或将其拖放到此处" },
   "pdfLinkPlaceholder": { "message": "或粘贴 PDF 链接" },
+  "pdfLinkFailed": { "message": "无法打开此链接。请检查地址后重试。" },
+  "termBadRegex": { "message": "此模式不会高亮任何内容：它不是有效的正则表达式，或可能导致页面卡死。" },
   "pdfPillText": { "message": "要在此 PDF 中高亮关键词吗？" },
   "pdfPillOpen": { "message": "在 HueMark 中打开" },
   "pdfPillDismiss": { "message": "暂不" },
