@@ -53,6 +53,13 @@ async function setTabOn(tabId, on) {
   return on;
 }
 
+// Chrome drops tab-specific action properties when a tab navigates, so a tab that is still switched
+// on would fall back to the "off" tooltip. Put the "on" one back once the new page starts loading.
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status !== "loading") return;
+  isTabOn(tabId).then((on) => { if (on) updateTabTitle(tabId, true); }, () => {});
+});
+
 function updateTabTitle(tabId, on) {
   try {
     chrome.action.setTitle({
@@ -316,6 +323,8 @@ chrome.webRequest.onHeadersReceived.addListener(
 // once "Allow access to file URLs" is granted for HueMark, since that's what
 // lets tab.url actually be populated with a file:// value at all.
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  // act once per navigation (the URL change or the start of loading), not on every later status event
+  if (!changeInfo.url && changeInfo.status !== "loading") return;
   const url = changeInfo.url || tab.url;
   if (!url || !/^file:\/\/.*\.pdf(\?.*)?$/i.test(url)) return;
   if ((await getPdfMode()) !== "auto") return;
@@ -342,12 +351,6 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   } catch (_) {}
 });
 
-// Hands a locally-picked PDF's bytes from the popup (see popup.js) to the
-// viewer tab it opens right after. In-memory only, one-shot, short-lived -
-// this is just a relay between two extension pages that can't otherwise
-// share the file directly, not real storage.
-const pendingLocalPdfs = new Map();
-
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "huemark:getTabOn" || message?.type === "huemark:setTabOn") {
     const tabId = typeof message.tabId === "number" ? message.tabId : sender.tab?.id;
@@ -363,7 +366,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   // The "Open in HueMark?" pill on a native PDF page (content.js). Per-tab dismissal keeps only tab
-  // ids in memory, never URLs.
+  // ids (in session storage), never URLs.
   if (message?.type === "huemark:viewerOpened" && sender.tab && sender.frameId === 0) {
     viewerOpened(sender.tab.id).then(() => sendResponse({}), () => sendResponse({}));
     return true;
@@ -384,19 +387,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // A frame holds a PDF drawn by the browser's own viewer: let every frame of the tab know,
     // so the one embedding it can swap in the bundled viewer (content.js swapNativePdf).
     chrome.tabs.sendMessage(sender.tab.id, { type: "huemark:swapNativePdf", url: message.url }, () => void chrome.runtime.lastError);
-    return;
-  }
-  if (message?.type === "huemark:stashLocalPdf") {
-    const id = crypto.randomUUID();
-    pendingLocalPdfs.set(id, { base64: message.base64, name: message.name });
-    setTimeout(() => pendingLocalPdfs.delete(id), 60000);
-    sendResponse({ id });
-    return;
-  }
-  if (message?.type === "huemark:fetchPickedPdf") {
-    const entry = pendingLocalPdfs.get(message.id);
-    pendingLocalPdfs.delete(message.id);
-    sendResponse(entry || null);
     return;
   }
   if (message?.type === "huemark:exportBegin" && sender.tab && sender.frameId === 0) {

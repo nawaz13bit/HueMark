@@ -16,7 +16,11 @@ at once, each in its own color, across:
 - **Saved term lists** — save up to 10 named lists and switch between them in
   the popup.
 - **Matching** — wildcards (`*`, `?`) and regular expressions (`/pattern/`).
-  Accent folding is always on, with no toggle (e.g. ß, ł, đ, œ).
+  Accent folding is always on, with no toggle (e.g. ß, ł, đ, œ), and it also
+  applies inside a `/regex/` (so `[à-ÿ]` is treated as `[a-y]`). Whole-word
+  matching ignores the edge of a term that ends in Chinese, Japanese or Thai
+  text, which has no spaces. Avoid regexes that backtrack heavily, such as
+  `/(a+)+$/`: they can slow a page down.
 - **Right-click add** — add a selected word as a term from the context menu.
 - **PDFs** — a bundled PDF.js viewer highlights matches in both local and
   http(s) PDFs. The popup has an "Open PDF viewer" button.

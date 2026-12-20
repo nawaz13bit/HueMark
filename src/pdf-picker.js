@@ -1,7 +1,5 @@
 // HueMark PDF viewer helper (loaded by vendor/pdfjs/web/viewer.html).
 //
-// Legacy ?pick=<id> flow: fetch bytes stashed by background.js and load
-// them straight into PDF.js. The viewer's own toolbar is left untouched.
 // Toolbar "Open" button: same action as the Tools menu entry, one click closer. Built at runtime so
 // the vendored PDF.js files stay untouched. Copies the menu button's (already translated) tooltip.
 (function addToolbarOpenButton() {
@@ -28,7 +26,7 @@
 // on the page also works (PDF.js handles that itself). The button goes away as soon as a document is loaded.
 (function addChooseOverlay() {
   const params = new URLSearchParams(location.search);
-  if (params.get("open") !== "1" || params.get("file") || params.get("pick")) return;
+  if (params.get("open") !== "1" || params.get("file")) return;
   const menuBtn = document.getElementById("secondaryOpenFile");
   if (!menuBtn) return;
   const btn = document.createElement("button");
@@ -51,6 +49,8 @@
   const go = document.createElement("button");
   go.type = "submit";
   go.textContent = "→";
+  go.setAttribute("aria-label", input.placeholder);
+  input.setAttribute("aria-label", input.placeholder);
   go.style.cssText = "padding:0 16px;font:600 18px system-ui,sans-serif;border:1px solid #888;border-radius:8px;background:#fff;color:#222;cursor:pointer;";
   form.append(input, go);
   form.addEventListener("submit", (e) => {
@@ -78,25 +78,4 @@
       if (app.pdfDocument) hide();
     });
   }, 20);
-})();
-
-(function () {
-  const id =new URLSearchParams(location.search).get("pick");
-  if (!id) return;
-
-  chrome.runtime.sendMessage({ type: "huemark:fetchPickedPdf", id }).then((entry) => {
-    if (!entry?.base64) return;
-    const bytes = Uint8Array.from(atob(entry.base64), (c) => c.charCodeAt(0));
-    const openWithData = () => {
-      window.PDFViewerApplication.open({ data: bytes, filename: entry.name });
-    };
-    // window.PDFViewerApplication.initializedPromise isn't set until
-    // PDFViewerApplication.run() actually starts, so poll for it.
-    const waitForApp = setInterval(() => {
-      const promise = window.PDFViewerApplication?.initializedPromise;
-      if (!promise) return;
-      clearInterval(waitForApp);
-      promise.then(openWithData);
-    }, 20);
-  });
 })();

@@ -142,6 +142,8 @@ function isValidTerm(term) {
 // ti. Which group is defined on a match says which term produced it, so the
 // color/grouping no longer depends on the matched text equalling the term
 // (wildcards and regexes match text that differs from the term itself).
+const NO_SPACE_SCRIPT = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]$/u;
+
 function buildMatcher(terms, wholeWord, accentInsensitive = true) {
   // terms: [{ term, color }]
   const key = `${wholeWord}|${accentInsensitive}|${JSON.stringify(terms.map(t => t.term))}`;
@@ -172,7 +174,12 @@ function buildMatcher(terms, wholeWord, accentInsensitive = true) {
       if (!isValidTerm(trimmed)) continue; // broken regex: skip it, keep the rest working
       source = reSrc; // regex terms control their own boundaries
     } else {
-      source = `${before}${wildcardToSource(pattern)}${after}`;
+      // Scripts written without spaces have no word edges to respect: a boundary there would make a
+      // whole-word term inside running Chinese/Japanese/Thai text almost never match.
+      const chars = Array.from(pattern);
+      const b = NO_SPACE_SCRIPT.test(chars[0]) ? "" : before;
+      const a = NO_SPACE_SCRIPT.test(chars[chars.length - 1]) ? "" : after;
+      source = `${b}${wildcardToSource(pattern)}${a}`;
     }
     candidates.push({ key: termKey(trimmed), source, length: trimmed.length });
   }

@@ -94,7 +94,11 @@
     currentMarkEl = null; // old <mark> elements are gone, nothing to un-mark
     // The arrows' document position survives a plain re-highlight; new terms/options start over.
     // (colour-only edits keep the arrows' position; the words or whole-word start it over)
-    if (JSON.stringify(currentTerms.map((t) => t.term)) !== lastAppliedWords || !!currentOptions.wholeWord !== lastAppliedWholeWord) pdfCursor.clear();
+    if (JSON.stringify(currentTerms.map((t) => t.term)) !== lastAppliedWords || !!currentOptions.wholeWord !== lastAppliedWholeWord) {
+      pdfCursor.clear();
+      // the per-word mark index is turned back into a document position in the PDF viewer, so it must restart too
+      if (isPdfViewer) currentIndex = new Map();
+    }
     scannedWhileHidden = !!currentOptions.enabled && !bodyVisible();
     if (currentOptions.enabled) runFullHighlight();
     rebuildMatchGroups();

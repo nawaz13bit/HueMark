@@ -412,6 +412,43 @@ async function openExtTab(d, url) {
       if (!(wrappedFf?.current === 80 && st2Ff.page >= 39 && st2Ff.hasMark)) console.log("  wrapped:", JSON.stringify(wrappedFf), "state:", JSON.stringify(st2Ff));
       return wrappedFf?.current === 80 && wrappedFf.count === 80 && st2Ff.page >= 39 && st2Ff.hasMark && st2Ff.markPage >= 39;
     });
+
+    // ---------- local-PDF banner + ?open=1 overlay + paste-a-link (Firefox cannot read file:// from the extension) ----------
+    const localPdfPath = path.join(require("os").tmpdir(), `huemark-ff-local-${process.pid}.pdf`);
+    require("fs").writeFileSync(localPdfPath, makePdf([["Local page one heron."], ["Local page two heron."]]));
+    const localUrl = "file:///" + localPdfPath.replace(/\\/g, "/");
+    await d.switchTo().window(page);
+    await openExtTab(d, localUrl);
+    await sleep(1500);
+    await d.setContext(firefox.Context.CHROME);
+    await run(`const f = (s) => gBrowser.tabs.find(t => t.linkedBrowser.currentURI.spec.includes(s));
+      f('huemark-ff-local') && (gBrowser.selectedTab = f('huemark-ff-local')); f('popup.html').linkedBrowser.reload();`);
+    await d.setContext(firefox.Context.CONTENT);
+    await sleep(1500);
+    await d.switchTo().window(popup);
+    await t.check("local pdf: popup shows #pdfLocalBanner for a file:// .pdf tab", async () =>
+      await waitFor(() => run("const b = document.getElementById('pdfLocalBanner'); return !!b && !b.hidden"), { timeout: 6000 }));
+    const handlesBefore = await d.getAllWindowHandles();
+    await run("document.getElementById('pdfLocalOpenBtn').click()");
+    await sleep(1500);
+    const handlesAfter = await d.getAllWindowHandles();
+    const openedHandle = handlesAfter.find((h) => !handlesBefore.includes(h));
+    await t.check("local pdf: #pdfLocalOpenBtn opens viewer.html?open=1 with the choose overlay", async () => {
+      if (!openedHandle) return false;
+      await d.switchTo().window(openedHandle);
+      return (await d.getCurrentUrl()).includes("viewer.html?open=1") &&
+        !!(await waitFor(() => run("return !!document.getElementById('huemarkChooseBox')"), { timeout: 8000 }));
+    });
+    await t.check("local pdf: paste-a-link with an http PDF loads it (2 pages) and the overlay goes away", async () => {
+      if (!openedHandle) return false;
+      await d.switchTo().window(openedHandle);
+      const input = await d.findElement(By.css("#huemarkOpenLink input"));
+      await input.sendKeys(srv.url("/doc.pdf"));
+      await input.sendKeys("\uE007"); // Enter
+      return !!(await waitFor(async () => (await run("return (window.PDFViewerApplication && window.PDFViewerApplication.pagesCount) || 0")) === 2 &&
+        (await run("return document.getElementById('huemarkChooseBox') === null")), { timeout: 15000, interval: 300 }));
+    });
+    try { require("fs").unlinkSync(localPdfPath); } catch (_) {}
   } catch (e) {
     console.log("HARNESS ERROR", e && e.message);
     process.exitCode = 1;

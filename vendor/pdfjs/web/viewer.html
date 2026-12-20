@@ -1243,7 +1243,7 @@ See https://github.com/adobe-type-tools/cmap-resources
          and are NOT tracked by manifest.json (content_scripts or
          web_accessible_resources), so replacing this vendor/pdfjs tree wholesale
          on a PDF.js upgrade will silently drop them - PDF highlighting and the
-         local-file-picker (?pick=<id>) flow will stop working with no error
+         "Choose a PDF" overlay (?open=1) will stop working with no error
          anywhere. Re-add this block after any PDF.js upgrade. -->
     <script src="../../../src/pdf-picker.js"></script>
     <script src="../../../src/highlighter.js"></script>
