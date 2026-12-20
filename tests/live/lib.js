@@ -8,7 +8,8 @@ const fs = require("fs");
 const path = require("path");
 const { chromium } = require("playwright");
 
-const EXT_PATH = path.resolve(__dirname, "..", "..");
+// HUEMARK_EXT points the suites at another build (e.g. a packaged zip extracted to a folder).
+const EXT_PATH = process.env.HUEMARK_EXT ? path.resolve(process.env.HUEMARK_EXT) : path.resolve(__dirname, "..", "..");
 
 // ---- tiny check framework -------------------------------------------------
 function createRunner(name) {
