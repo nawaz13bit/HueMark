@@ -54,7 +54,7 @@ HueMark does not collect, transmit, or sell any user data.
 
 ## Permissions
 
-HueMark requests these permissions: `storage`, `scripting`, `activeTab`,
+HueMark requests these permissions: `storage`, `scripting`,
 `declarativeNetRequest`, `webRequest`, `contextMenus`, and host access to all
 sites (`<all_urls>`). They are used only to:
 

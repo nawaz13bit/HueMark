@@ -31,10 +31,6 @@
     "message": "Toggle bar (Chromium: cycles bar -> popup -> closed)",
     "description": "Keyboard shortcut description."
   },
-  "popupEnabled": {
-    "message": "Enabled",
-    "description": "Label for the master on/off toggle in the popup."
-  },
   "popupWholeWord": {
     "message": "Match whole words only",
     "description": "Label for the whole-word-match checkbox in the popup."
@@ -90,10 +86,6 @@
   "popupHintPersist": {
     "message": "Highlights persist across reloads and update as new content loads on the page.",
     "description": "Footer hint text in the popup."
-  },
-  "popupPdfHelpTitle": {
-    "message": "Local PDF help",
-    "description": "Summary/title for the collapsible section containing local PDF help text."
   },
   "popupDonateLink": {
     "message": "☕ Support this extension",
@@ -244,7 +236,6 @@
   "exportPresetCitation": { "message": "Citation" },
   "popupExportStyle": { "message": "Style" },
   "exportStylePlain": { "message": "Plain" },
-  "exportStyleLegal": { "message": "Legal" },
   "exportCiteTitle": { "message": "Citations" },
   "exportCiteQuotes": { "message": "Quotes" },
   "exportCiteReference": { "message": "Reference" },

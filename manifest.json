@@ -4,7 +4,7 @@
   "version": "0.2.1",
   "default_locale": "en",
   "description": "__MSG_extDescription__",
-  "permissions": ["storage", "scripting", "activeTab", "declarativeNetRequest", "webRequest", "contextMenus"],
+  "permissions": ["storage", "scripting", "declarativeNetRequest", "webRequest", "contextMenus"],
   "host_permissions": ["<all_urls>"],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
