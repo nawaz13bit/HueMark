@@ -112,8 +112,17 @@ function setExportBadge(text, color) {
 // Tabs with an export in flight. Updated synchronously on begin/done so the async storage read in the
 // handlers below can't delete a result that finished while they were awaiting (check-then-act race).
 const runningExports = new Set();
+// If the worker slept mid-export the Set is empty although storage still says "running". Until this
+// worker itself starts an export, the stored record is the truth, so adopt it.
+let exportStartedThisLife = false;
+async function adoptStoredExport(tabId) {
+  if (runningExports.has(tabId) || exportStartedThisLife) return;
+  const stored = (await exportStore.get(EXPORT_KEY))[EXPORT_KEY];
+  if (stored?.state === "running" && stored.tabId === tabId && !exportStartedThisLife) runningExports.add(tabId);
+}
 
 async function abandonExport(tabId) {
+  await adoptStoredExport(tabId);
   if (!runningExports.has(tabId)) return;
   const stored = (await exportStore.get(EXPORT_KEY))[EXPORT_KEY];
   if (!runningExports.has(tabId)) return; // finished while we were reading
@@ -130,8 +139,10 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 });
 
 // A reload or navigation kills the collecting page script: don't leave the popup on "Working".
-chrome.tabs.onUpdated.addListener((tabId, change) => {
-  if (change.status !== "loading" || !runningExports.has(tabId)) return;
+chrome.tabs.onUpdated.addListener(async (tabId, change) => {
+  if (change.status !== "loading") return;
+  await adoptStoredExport(tabId);
+  if (!runningExports.has(tabId)) return;
   // PDF.js sets location.hash on every page step, which fires "loading" without reloading the page.
   // Give a real navigation time to replace the page script, then ask whether the collector is still alive.
   setTimeout(() => {
@@ -184,8 +195,19 @@ const ARXIV_PDF_RULE_ID = 2;
 // "Open in HueMark?" pill on the PDF page, "auto" sends it straight to the HueMark viewer, "never"
 // leaves PDFs alone. Only the redirects below depend on it; the popup's own viewer picker always works.
 const PDF_MODE_KEY = "huemark_pdf_mode";
-const pillDismissedTabs = new Set();
-chrome.tabs.onRemoved.addListener((tabId) => pillDismissedTabs.delete(tabId));
+// Dismissed tab ids live in storage.session so a sleeping background worker doesn't bring the pill back.
+const PILL_DISMISSED_KEY = "huemark_pill_dismissed";
+async function pillDismissedIds() {
+  try { return (await chrome.storage.session.get(PILL_DISMISSED_KEY))[PILL_DISMISSED_KEY] || []; } catch { return []; }
+}
+async function dismissPill(tabId) {
+  const ids = await pillDismissedIds();
+  if (!ids.includes(tabId)) await chrome.storage.session.set({ [PILL_DISMISSED_KEY]: [...ids, tabId] }).catch(() => {});
+}
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const ids = await pillDismissedIds();
+  if (ids.includes(tabId)) await chrome.storage.session.set({ [PILL_DISMISSED_KEY]: ids.filter((i) => i !== tabId) }).catch(() => {});
+});
 async function getPdfMode() {
   try {
     const d = await chrome.storage.local.get(PDF_MODE_KEY);
@@ -330,8 +352,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "huemark:getTabOn" || message?.type === "huemark:setTabOn") {
     const tabId = typeof message.tabId === "number" ? message.tabId : sender.tab?.id;
     if (sender.tab && sender.frameId > 0 && (sender.url || "").startsWith(chrome.runtime.getURL("vendor/pdfjs/web/viewer.html"))) {
-      if (!viewerFrames.has(sender.tab.id)) viewerFrames.set(sender.tab.id, new Set());
-      viewerFrames.get(sender.tab.id).add(sender.frameId);
+      const tid = sender.tab.id, fid = sender.frameId;
+      loadViewerFrames().then(() => {
+        if (!viewerFrames.has(tid)) viewerFrames.set(tid, new Set());
+        if (!viewerFrames.get(tid).has(fid)) { viewerFrames.get(tid).add(fid); saveViewerFrames(); }
+      });
     }
     const p = message.type === "huemark:setTabOn" ? setTabOn(tabId, !!message.on) : isTabOn(tabId);
     p.then((on) => sendResponse({ on: !!on, tabId }), () => sendResponse({ on: false, tabId }));
@@ -344,11 +369,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message?.type === "huemark:pdfPillCheck" && sender.tab) {
-    getPdfMode().then((mode) => sendResponse({ show: mode === "ask" && !pillDismissedTabs.has(sender.tab.id) }));
+    Promise.all([getPdfMode(), pillDismissedIds()]).then(([mode, dismissed]) => sendResponse({ show: mode === "ask" && !dismissed.includes(sender.tab.id) }));
     return true;
   }
   if (message?.type === "huemark:pdfPillDismiss" && sender.tab) {
-    pillDismissedTabs.add(sender.tab.id);
+    dismissPill(sender.tab.id);
     return;
   }
   if (message?.type === "huemark:pdfPillOpen" && sender.tab && typeof message.url === "string" && /^(https?|file):/i.test(message.url)) {
@@ -375,6 +400,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return;
   }
   if (message?.type === "huemark:exportBegin" && sender.tab && sender.frameId === 0) {
+    exportStartedThisLife = true;
     runningExports.add(sender.tab.id);
     exportStore.set({ [EXPORT_KEY]: { state: "running", tabId: sender.tab.id } });
     setExportBadge("…", "#888888");
@@ -422,14 +448,35 @@ const FRAME_API_METHODS = new Set(["counts", "focus", "clearCurrent", "export"])
 // Bundled PDF viewers swapped into an embedded PDF (content.js swapNativePdf) are extension pages:
 // scripting.executeScript can't reach them, so they register here (their getTabOn message carries
 // the frame id) and are asked through tabs.sendMessage instead. Frame ids only, never URLs.
+// Mirrored into storage.session so a sleeping background worker doesn't forget them.
 const viewerFrames = new Map(); // tabId -> Set<frameId>
-chrome.tabs.onRemoved.addListener((tabId) => viewerFrames.delete(tabId));
+const VIEWER_FRAMES_KEY = "huemark_viewer_frames";
+let viewerFramesLoaded = null;
+function loadViewerFrames() {
+  viewerFramesLoaded ||= chrome.storage.session.get(VIEWER_FRAMES_KEY).then((d) => {
+    for (const [t, ids] of Object.entries(d[VIEWER_FRAMES_KEY] || {})) {
+      const set = viewerFrames.get(+t) || new Set();
+      for (const id of ids) set.add(id);
+      viewerFrames.set(+t, set);
+    }
+  }).catch(() => {});
+  return viewerFramesLoaded;
+}
+function saveViewerFrames() {
+  const o = {};
+  for (const [t, s] of viewerFrames) if (s.size) o[t] = [...s];
+  chrome.storage.session.set({ [VIEWER_FRAMES_KEY]: o }).catch(() => {});
+}
+chrome.tabs.onRemoved.addListener((tabId) => {
+  loadViewerFrames().then(() => { if (viewerFrames.delete(tabId)) saveViewerFrames(); });
+});
 
-function askViewerFrames(tabId, method, args, onlyFrameIds) {
+async function askViewerFrames(tabId, method, args, onlyFrameIds) {
+  await loadViewerFrames();
   const ids = [...(viewerFrames.get(tabId) || [])].filter((id) => !onlyFrameIds || onlyFrameIds.includes(id));
   return Promise.all(ids.map((frameId) => new Promise((resolve) => {
     chrome.tabs.sendMessage(tabId, { type: "huemark:frameApi", method, args }, { frameId }, (result) => {
-      if (chrome.runtime.lastError) { viewerFrames.get(tabId)?.delete(frameId); return resolve(null); } // frame gone
+      if (chrome.runtime.lastError) { viewerFrames.get(tabId)?.delete(frameId); saveViewerFrames(); return resolve(null); } // frame gone
       resolve(result == null ? null : { frameId, result });
     });
   }))).then((rs) => rs.filter(Boolean));

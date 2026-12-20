@@ -75,6 +75,7 @@
   let lastAppliedTermsJSON = null;
   let lastAppliedOptionsJSON = null;
   let lastAppliedWholeWord = false;
+  let lastAppliedWords = null;
 
   // A cross-origin iframe's script can run its first scan before the frame has
   // any layout (body.checkVisibility() === false), so every text node is skipped
@@ -92,7 +93,8 @@
     clearHighlights(document.body);
     currentMarkEl = null; // old <mark> elements are gone, nothing to un-mark
     // The arrows' document position survives a plain re-highlight; new terms/options start over.
-    if (JSON.stringify(currentTerms) !== lastAppliedTermsJSON || !!currentOptions.wholeWord !== lastAppliedWholeWord) pdfCursor.clear();
+    // (colour-only edits keep the arrows' position; the words or whole-word start it over)
+    if (JSON.stringify(currentTerms.map((t) => t.term)) !== lastAppliedWords || !!currentOptions.wholeWord !== lastAppliedWholeWord) pdfCursor.clear();
     scannedWhileHidden = !!currentOptions.enabled && !bodyVisible();
     if (currentOptions.enabled) runFullHighlight();
     rebuildMatchGroups();
@@ -101,6 +103,7 @@
     scheduleSubRefresh();
     ensurePdfTotals();
     lastAppliedTermsJSON = JSON.stringify(currentTerms);
+    lastAppliedWords = JSON.stringify(currentTerms.map((t) => t.term));
     lastAppliedOptionsJSON = JSON.stringify(currentOptions);
     lastAppliedWholeWord = !!currentOptions.wholeWord;
   }
@@ -293,7 +296,9 @@
     return read;
   }
 
+  let pdfScanGen = 0; // bumped whenever totals are discarded: a scan from an older generation drops its result
   function resetPdfTotals() {
+    pdfScanGen++;
     pdfTotals = new Map(); pdfPageCounts = new Map(); pdfTotalsSig = null; pdfTotalsPromise = null;
   }
 
@@ -312,15 +317,17 @@
     resetPdfTotals();
     pdfCursor.clear();
     pdfTotalsSig = sig;
+    const gen = pdfScanGen;
     pdfTotalsPromise = (async () => {
       const matcher = window.__huemark.buildMatcher(currentTerms, !!currentOptions.wholeWord);
       const totals = new Map();
       const perPage = new Map(); // key -> matches on page n at index n-1
       if (matcher) {
         for (let n = 1; n <= doc.numPages; n++) {
-          const items = await pdfPageTextOf(doc, n);
+          // a page that can't be read counts as empty, so one bad page doesn't lose the whole count
+          const items = await pdfPageTextOf(doc, n).catch(() => []);
           // terms changed or another document was loaded while counting: a newer run owns the result
-          if (pdfTotalsSig !== sig || window.PDFViewerApplication?.pdfDocument !== doc) return;
+          if (gen !== pdfScanGen || window.PDFViewerApplication?.pdfDocument !== doc) return;
           for (const str of items) {
             if (!str) continue;
             for (const m of window.__huemark.findMatches(str, matcher)) {
@@ -332,11 +339,14 @@
           }
         }
       }
-      if (pdfTotalsSig !== sig) return;
+      if (gen !== pdfScanGen) return;
       pdfTotals = totals;
       pdfPageCounts = perPage;
       if (barCountEl) updateNavDisplay();
-    })().catch(() => {});
+    })().catch(() => {
+      // unexpected failure: forget this attempt so the next call scans again instead of reusing a dead promise
+      if (gen === pdfScanGen) { pdfTotalsSig = null; pdfTotalsPromise = null; }
+    });
     return pdfTotalsPromise;
   }
 
@@ -1494,12 +1504,14 @@
       return;
     }
     if (msg?.type === "huemark:cycleWord") {
-      if (currentTerms.length === 0) return;
+      if (currentTerms.length === 0) { sendResponse({ ok: true }); return; }
       const delta = msg.direction === "prev" ? -1 : 1;
       setActive((activeIndex + delta + currentTerms.length) % currentTerms.length);
+      sendResponse({ ok: true }); // an answer tells the background the script is here (no re-inject + resend)
     }
     if (msg?.type === "huemark:jumpActive") {
       doJump(msg.direction);
+      sendResponse({ ok: true });
     }
     if (msg?.type === "huemark:getToggleState") {
       sendResponse({
@@ -1512,10 +1524,12 @@
       barClosed = true;
       if (barHost) barHost.style.display = "none";
       closeDropdown();
+      sendResponse({ ok: true });
     }
     if (msg?.type === "huemark:showBar") {
       barClosed = false;
       syncBarWords();
+      sendResponse({ ok: true });
     }
   });
 

@@ -52,11 +52,11 @@
     "description": "Summary/title for the collapsible PDF help section."
   },
   "popupHintPdfViewerFirefox": {
-    "message": "Firefox has its own PDF viewer where add-ons don't work. For online PDFs, use the \"Open in HueMark\" banner that appears in this popup. For local PDFs, click \"Open PDF viewer\" and open the file there.",
+    "message": "Firefox has its own PDF viewer where add-ons don't work. For online PDFs, use the \"Open in HueMark\" banner that appears in this popup. For local PDFs, click \"Open PDF viewer\" and open the file there. In the viewer you can also drop a PDF or paste a link to one. Match counts and the arrows cover the whole document.",
     "description": "Help text for opening PDFs (Firefox only)."
   },
   "popupHintPdfViewer": {
-    "message": "To highlight a PDF you open directly in the browser, turn on \"Allow access to file URLs\" for HueMark in the browser's extension settings. HueMark then shows an \"Open in HueMark\" pill on the PDF, or opens it automatically if you pick that option above. You can also click \"Open PDF viewer\" and choose a file with the viewer's Open File button.",
+    "message": "To highlight a PDF you open directly in the browser, turn on \"Allow access to file URLs\" for HueMark in the browser's extension settings. HueMark then shows an \"Open in HueMark\" pill on the PDF, or opens it automatically if you pick that option above. You can also click \"Open PDF viewer\" and choose a file with the viewer's Open File button. In the viewer you can also drop a PDF or paste a link to one. Match counts and the arrows cover the whole document.",
     "description": "Help text for opening PDFs."
   },
   "popupClearAll": {

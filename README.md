@@ -3,15 +3,16 @@
 A browser extension that searches for and highlights multiple words or phrases
 at once, each in its own color, across:
 
-- **Static pages** — highlighted on load.
+- **Static pages** — highlighted as soon as you switch HueMark on for the tab
+  (every new tab starts switched off; the PDF viewer starts switched on).
 - **Dynamically generated pages (SPAs)** — a `MutationObserver` watches for new
   content and highlights it as it appears, so infinite-scroll feeds, chat
   apps, etc. stay highlighted without a manual re-run.
 - **Iframes and shadow DOM** — matches inside embedded frames and shadow roots
   are highlighted too, and a tick on the scroll bar marks each match.
 - **Reload persistence** — your term list is saved via `chrome.storage.local`,
-  so every page you (re)load auto-applies the same highlights until you clear
-  them.
+  so the same highlights apply again when you reload a tab that is switched
+  on, until you clear them.
 - **Saved term lists** — save up to 10 named lists and switch between them in
   the popup.
 - **Matching** — wildcards (`*`, `?`) and regular expressions (`/pattern/`).
@@ -55,10 +56,11 @@ In a PDF:
 - [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/huemark-multiword-high/kgfekpgoffpafdpopoeelmcnjdpgiakc)
 - [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/huemark-multi-word-highlighter)
 
-## Status: MVP
+## Status
 
-What works today: any page whose text lives in the real DOM (which is the
-vast majority of the web).
+Works on any page whose text lives in the real DOM (the vast majority of the
+web), and on PDFs through the bundled viewer. Counts on pages that render
+only what is on screen reflect what is currently in the page.
 
 ## Known limitation: canvas-rendered apps (Google Docs, Google Sheets)
 
@@ -94,14 +96,21 @@ Chrome-internal only, not available to third-party extensions. HueMark works
 around this by:
 - Bundling PDF.js as its own viewer page (`vendor/pdfjs`, shipped in the
   extension and listed in `web_accessible_resources`).
-- Redirecting PDF navigations to that bundled viewer via a
-  `declarativeNetRequest` rule.
+- Getting you into that viewer. On Chrome and Edge the PDF mode setting
+  decides how: **ask** (the default) shows an "Open in HueMark" pill on the
+  browser's own PDF page, **auto** redirects PDF navigations to the viewer with
+  a `declarativeNetRequest` rule, **never** leaves PDFs alone.
 - Letting PDF.js render a real text-layer DOM over the canvas, which
   `highlighter.js`'s existing `highlight()`/`clearHighlights()` targets
   directly with no changes.
 
-Works for both http(s) and local (`file://`) PDFs on Chrome, Edge, and
-Firefox.
+The match count and the next/previous arrows cover the whole PDF, including
+pages that are not drawn yet.
+
+Works for http(s) and local (`file://`) PDFs on Chrome and Edge. Firefox's own
+PDF viewer blocks extensions, so there the popup shows an "Open in HueMark"
+banner for online PDFs, and local PDFs go through the viewer's "Choose a PDF"
+box (choose, drop, or paste a link).
 
 ## Citation details
 
@@ -167,11 +176,11 @@ Caveats:
   or "City of") are not applied.
 - Non-English translations are not reviewed by native speakers.
 
-On Firefox, local PDFs must be opened via the popup's "Open PDF viewer"
-button, which opens the bundled PDF.js viewer tab — use the viewer's own
-"Open File" button from there to pick your file. Firefox tears down the
-extension popup the instant a native file picker opens, so the popup's
-own in-popup file picker (used on Chrome/Edge) doesn't work there.
+On Firefox, local PDFs are opened from the popup's banner or its "Open PDF
+viewer" button, which open the bundled viewer with a "Choose a PDF" box.
+Firefox tears down the extension popup the instant a native file picker
+opens, so the popup's own in-popup file picker (used on Chrome/Edge) doesn't
+work there.
 
 ## Browser support
 
