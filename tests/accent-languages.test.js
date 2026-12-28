@@ -9,7 +9,9 @@ const vm = require("vm");
 
 const sandbox = { window: {}, document: {}, console };
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "src", "highlighter.js"), "utf8"), sandbox);
+for (const file of ["shared.js", "highlighter.js"]) {
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "src", file), "utf8"), sandbox);
+}
 const { buildMatcher } = sandbox;
 
 // Matched substrings of the ORIGINAL text, as highlightTextNode would mark them.

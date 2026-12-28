@@ -26,4 +26,4 @@ When updating to a newer PDF.js release:
 2. Copy over the trimmed file set above.
 3. Re-apply the `validateFileURL` / embed-token patch and the `enableScripting: false` default.
 4. Confirm `web/viewer.mjs`'s `AppOptions.sandboxBundleSrc` default (`../build/pdf.sandbox.mjs`) still resolves relative to `build/` — copy `pdf.sandbox.mjs` too, it's easy to miss since it's only needed for PDFs with embedded scripting/AcroForms.
-5. Re-check `web/viewer.html`'s CSP meta tag still permits `worker-src 'self' blob:` (needed for the sandbox worker) and still has HueMark's `<script src="../../../src/pdf-picker.js">` / `highlighter.js` / `exporter.js` / `content.js` tags before `</body>`.
+5. Re-check `web/viewer.html`'s CSP meta tag still permits `worker-src 'self' blob:` (needed for the sandbox worker) and still has HueMark's `<script src="../../../src/pdf-picker.js">` / `shared.js` / `highlighter.js` / `court-citations.js` / `exporter.js` / `content.js` tags before `</body>`.

@@ -36,7 +36,7 @@ at once, each in its own color, across:
 - **Legal citations** — a Legal format with 22 jurisdiction options. See
   [Legal citations](#legal-citations).
 - **Keyboard navigation** — jump between matches and cycle terms without
-  touching the mouse (`Alt+Shift+Up/Down/Left/Right`, `Cmd+Shift+...` on Mac),
+  touching the mouse (`Alt+Shift+Up/Down/Left/Right`, `Ctrl+Shift+,/./Y/U` on Mac),
   with a persistent current-match outline so you never lose your place.
 - **Per-tab on/off** — HueMark is off in every tab until you switch it on for
   that tab (popup switch, or the ⏻ button on the floating bar). Switching off
@@ -213,12 +213,15 @@ work there.
 HueMark/
   manifest.json         MV3 manifest
   src/                    background, highlighter, content script, popup,
-                          exporter, citation and PDF viewer wiring
+                          exporter, court citations, shared constants and
+                          PDF viewer wiring
   vendor/pdfjs/           bundled PDF.js viewer (see vendor/pdfjs/LICENSE)
   _locales/               13 translations
   icons/                  toolbar icons
   scripts/package.ps1     builds the Chrome/Edge and Firefox zips
-  tests/live/             real-browser test suites
+  tests/*.test.js         unit tests (plain node)
+  tests/live/             real-browser test suites (Chromium)
+  tests/firefox/          real-browser test suite (Firefox)
   docs/media/             README demo GIFs
 ```
 

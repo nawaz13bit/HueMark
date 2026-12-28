@@ -1,0 +1,50 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax check
+        run: |
+          set -e
+          for f in src/*.js; do node --check "$f"; done
+      - name: Unit tests
+        run: |
+          set -e
+          for f in tests/*.test.js; do echo "== $f"; node "$f"; done
+
+  # Real Chromium with the unpacked extension. Windows, because that is where the suites are developed.
+  # Not covered here: the Firefox suite and packaging (package.ps1 needs the untracked src/donate.js).
+  chromium:
+    runs-on: windows-latest
+    needs: unit
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save playwright@1.63.0
+          npx playwright install chromium
+      - name: Live suites
+        run: node tests/live/run-all.js

@@ -111,14 +111,11 @@ initFileAccessBanner();
 
 const termBoxes = document.getElementById("termBoxes");
 const enabledToggle = document.getElementById("enabledToggle");
-const wholeWordToggle = document.getElementById("wholeWordToggle");const colorblindToggle = document.getElementById("colorblindToggle");
+const wholeWordToggle = document.getElementById("wholeWordToggle");
+const colorblindToggle = document.getElementById("colorblindToggle");
 const clearAllBtn = document.getElementById("clearAllBtn");
 
-const STANDARD_PALETTE = ["#ffeb3b", "#8bc34a", "#4fc3f7", "#f48fb1", "#ffab40", "#ce93d8"];
-// Okabe-Ito colorblind-safe set - stays distinguishable under deuteranopia,
-// protanopia, and tritanopia, unlike the standard palette's yellow/green
-// and orange/pink pairs.
-const COLORBLIND_PALETTE = ["#E69F00", "#56B4E9", "#009E73", "#F0E442", "#D55E00", "#CC79A7"];
+const { MAX_TERMS, STANDARD_PALETTE, COLORBLIND_PALETTE, isValidTerm, termKey, firstUnusedColor } = globalThis.__huemarkShared;
 
 let terms = []; // { term, color }
 let options = { enabled: true, wholeWord: false, colorblind: false };
@@ -129,7 +126,7 @@ function activePalette() {
 }
 
 function nextColor() {
-  return activePalette()[terms.length];
+  return firstUnusedColor(activePalette(), terms);
 }
 
 // Saved term lists: copies of the term set that can be loaded back in. The
@@ -186,7 +183,7 @@ function initPdfDetectBanner(tab) {
 
 function ensureTrailingEmptyBox() {
   const last = terms[terms.length - 1];
-  if ((!last || last.term.trim().length > 0) && terms.length < activePalette().length) {
+  if ((!last || last.term.trim().length > 0) && terms.length < MAX_TERMS) {
     terms.push({ term: "", color: nextColor() });
   }
 }
@@ -205,6 +202,8 @@ function remapColorsToActivePalette() {
 }
 
 function saveTermsNow() {
+  clearTimeout(saveHandle);
+  saveHandle = null;
   chrome.storage.local.set({ huemark_terms: terms.filter((t) => t.term.trim().length > 0) });
   renderLists();
   scheduleCountRefresh();
@@ -335,6 +334,15 @@ function saveTermsDebounced() {
   saveHandle = setTimeout(saveTermsNow, 250);
 }
 
+// The popup is destroyed the moment it loses focus, timers included: save what is still waiting.
+function flushPendingSave() {
+  if (saveHandle !== null) saveTermsNow();
+}
+window.addEventListener("pagehide", flushPendingSave);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") flushPendingSave();
+});
+
 async function saveOptions() {
   const { enabled, ...persisted } = options; // the per-tab switch is never written to storage
   await chrome.storage.local.set({ huemark_options: persisted });
@@ -372,7 +380,7 @@ async function injectContentScript(tabId) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] }, // only the top-level frame - see trySendMessage
-      files: ["src/highlighter.js", "src/exporter.js", "src/content.js"],
+      files: ["src/shared.js", "src/highlighter.js", "src/court-citations.js", "src/exporter.js", "src/content.js"],
     });
     return true;
   } catch {
@@ -455,14 +463,9 @@ function focusBoxFor(entry) {
 }
 
 // True for a /regex/ term that will not highlight: it doesn't compile, or it is the kind of nested
-// repeat that can freeze a page ((a+)+ and friends). Mirrors isValidTerm in highlighter.js, which
-// the popup does not load.
-const RISKY_REPEAT = /\((?:\?:)?(?:\\.|\[(?:[^\]\\]|\\.)*\]|[^()\\|[])(?:[+*]|\{\d+,\d*\})\??\)(?:[+*]|\{\d+,\d*\})/;
+// repeat that can freeze a page ((a+)+ and friends).
 function regexProblem(term) {
-  const m = /^\/(.+)\/$/.exec(term.trim());
-  if (!m) return false;
-  if (RISKY_REPEAT.test(m[1])) return true;
-  try { new RegExp(m[1], "u"); return false; } catch { return true; }
+  return !isValidTerm(term);
 }
 
 function removeBox(entry) {
@@ -482,7 +485,7 @@ function makeBox(entry) {
   const canAddFrom = (e) =>
     e.term.trim().length > 0 &&
     terms.indexOf(e) === terms.length - 1 &&
-    terms.length < activePalette().length;
+    terms.length < MAX_TERMS;
 
   const addBtn = document.createElement("button");
   addBtn.type = "button";
@@ -684,7 +687,7 @@ function render() {
 function findDuplicateKeys() {
   const seen = new Map();
   for (const t of terms) {
-    const key = t.term.trim().toLowerCase();
+    const key = termKey(t.term);
     if (!key) continue;
     seen.set(key, (seen.get(key) || 0) + 1);
   }
@@ -694,7 +697,7 @@ function findDuplicateKeys() {
 function markDuplicates() {
   const dupKeys = findDuplicateKeys();
   termBoxes.querySelectorAll(".term-box").forEach((box) => {
-    const key = (box.dataset.term || "").toLowerCase();
+    const key = termKey(box.dataset.term);
     const isDup = key.length > 0 && dupKeys.has(key);
     box.classList.toggle("duplicate", isDup);
     box.title = isDup ? chrome.i18n.getMessage("termDuplicateWarning") : "";

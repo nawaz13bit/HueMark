@@ -59,3 +59,16 @@ These come from how the browser or the page works. HueMark cannot fix them.
 - Citation styles: APA 7, Vancouver (NLM) and IEEE were checked against their official guides, MLA 9 against secondary sources, and Chicago, Harvard and AMA against public university guides and real articles (not the official manuals).
 - Legal citation formats: OSCOLA was checked against its official guide and AGLC4 rules come from a library copy; Bluebook was checked only against a public guide; the rest follow common practice. Non-English translations have not been reviewed by native speakers. Anything not recognised as a case falls back to a web-page citation.
 - A regex that backtracks heavily without a nested repeat can still slow a page.
+
+## Planned for the next revision (not in 0.2.1)
+- **Firefox minimum version raised from 140 to 144.** The bundled PDF.js uses a JavaScript feature that Firefox has only from 144, so PDFs could fail to open on older versions. This also covers Firefox for Android, which only understands the "no data collected" declaration (`data_collection_permissions`) from 142. The manifest already carries the change on `main`; 0.2.1 as published still says 140.
+- **Chrome and Edge minimum version is now 145.** The bundled PDF.js uses a JavaScript feature older versions don't have, so PDFs could fail to open there.
+- **Phrases are found more reliably.** A phrase now matches across line breaks and repeated or non-breaking spaces, and when part of it is bold, linked or otherwise styled (`<b>annual</b> report`); it still counts as one match. Straight and curly quotes match each other.
+- **Regex terms** run separately, so backreferences such as `/(\w)\1/` work with other terms present. Accented letters inside character classes are respected. `/\d+/` and `/\D+/` are no longer treated as the same term.
+- **Readable text on highlights.** The text colour is picked for better contrast with the highlight colour.
+- **Popup:** closing it right after typing no longer loses the last term, and a new term gets the first unused colour instead of repeating one.
+- **Mac shortcuts changed** to `Ctrl+Shift+Y` (cycle term), `Ctrl+Shift+,` (previous), `Ctrl+Shift+.` (next) and `Ctrl+Shift+U` (floating bar). The old `Cmd+Shift+arrow` keys are the system's text-selection keys. Shortcuts you set yourself are kept.
+- **Pages that never stop changing** (animations, live feeds, streaming chats) now get new text highlighted within about half a second. Before, constant changes could put it off for ever.
+- **Whole word** no longer matches part of a word whose styling changes midway, such as "cat" in `<b>cat</b>egory`.
+- **Less work in the background.** Tabs that are switched off are no longer watched for changes and get no floating bar.
+- **Known limit:** when a page changes part of a phrase after loading, a phrase that spans the changed and unchanged parts may not be highlighted until the next full scan.

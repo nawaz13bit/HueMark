@@ -3,6 +3,7 @@
   "name": "__MSG_extName__",
   "version": "0.2.1",
   "default_locale": "en",
+  "minimum_chrome_version": "145",
   "description": "__MSG_extDescription__",
   "permissions": ["storage", "scripting", "declarativeNetRequest", "webRequest", "contextMenus"],
   "host_permissions": ["<all_urls>"],
@@ -18,13 +19,13 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "huemark@fnawaz.dev",
-      "strict_min_version": "140.0",
+      "strict_min_version": "144.0",
       "data_collection_permissions": { "required": ["none"] }
     }
   },
   "background": {
     "service_worker": "src/background.js",
-    "scripts": ["src/background.js"]
+    "scripts": ["src/shared.js", "src/background.js"]
   },
   "icons": {
     "16": "icons/icon16.png",
@@ -44,26 +45,26 @@
   },
   "commands": {
     "huemark-cycle-word": {
-      "suggested_key": { "default": "Alt+Shift+Left", "mac": "Command+Shift+Left" },
+      "suggested_key": { "default": "Alt+Shift+Left", "mac": "MacCtrl+Shift+Y" },
       "description": "__MSG_commandCycleWord__"
     },
     "huemark-jump-prev": {
-      "suggested_key": { "default": "Alt+Shift+Up", "mac": "Command+Shift+Up" },
+      "suggested_key": { "default": "Alt+Shift+Up", "mac": "MacCtrl+Shift+Comma" },
       "description": "__MSG_commandJumpPrev__"
     },
     "huemark-jump-next": {
-      "suggested_key": { "default": "Alt+Shift+Down", "mac": "Command+Shift+Down" },
+      "suggested_key": { "default": "Alt+Shift+Down", "mac": "MacCtrl+Shift+Period" },
       "description": "__MSG_commandJumpNext__"
     },
     "huemark-toggle-fc": {
-      "suggested_key": { "default": "Alt+Shift+Right", "mac": "Command+Shift+Right" },
+      "suggested_key": { "default": "Alt+Shift+Right", "mac": "MacCtrl+Shift+U" },
       "description": "__MSG_commandToggleFc__"
     }
   },
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["src/highlighter.js", "src/exporter.js", "src/content.js"],
+      "js": ["src/shared.js", "src/highlighter.js", "src/court-citations.js", "src/exporter.js", "src/content.js"],
       "run_at": "document_idle",
       "all_frames": true,
       "match_about_blank": true

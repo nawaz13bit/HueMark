@@ -2,7 +2,7 @@
   if (window.__huemarkContentLoaded) return; // avoid double listeners if injected twice
   window.__huemarkContentLoaded = true;
 
-  const { highlight, highlightNodes, clearHighlights, queryMarks, onShadowRoot } = window.__huemark;
+  const { highlight, highlightNodes, clearHighlights, queryMarks, onShadowRoot, termKey, takeRevealed, partsOf } = window.__huemark;
 
   // The top frame owns the bar, the popup/shortcut conversation and the
   // cross-frame totals. Iframes (manifest has all_frames) only highlight their
@@ -23,10 +23,11 @@
   }
   let observer = null;
   let debounceHandle = null;
+  let firstPendingAt = 0; // when the oldest change still waiting for a rescan came in, 0 = none
 
-  // term (lowercase) -> array of <mark> elements, in DOM order
+  // term key -> array of <mark> elements, in DOM order
   let matchGroups = new Map();
-  // term (lowercase) -> index into matchGroups[term] currently scrolled to, -1 = none yet
+  // term key -> index into matchGroups[term] currently scrolled to, -1 = none yet
   let currentIndex = new Map();
 
   function runFullHighlight() {
@@ -90,6 +91,7 @@
   }
 
   function applyState() {
+    stopObserving(); // everything is redone below, and our own edits shouldn't come back as page changes
     clearHighlights(document.body);
     currentMarkEl = null; // old <mark> elements are gone, nothing to un-mark
     // The arrows' document position survives a plain re-highlight; new terms/options start over.
@@ -110,6 +112,7 @@
     lastAppliedWords = JSON.stringify(currentTerms.map((t) => t.term));
     lastAppliedOptionsJSON = JSON.stringify(currentOptions);
     lastAppliedWholeWord = !!currentOptions.wholeWord;
+    if (currentOptions.enabled && currentTerms.length > 0) startObserving();
   }
 
   // The <mark> currently scrolled-to via jump(), kept visually distinct from
@@ -122,15 +125,19 @@
     if (currentMarkEl && currentMarkEl !== el) {
       if (currentMarkEl.setCurrent) currentMarkEl.setCurrent(false);
       else if (currentMarkEl.isConnected) {
-        currentMarkEl.style.outline = "";
-        currentMarkEl.style.outlineOffset = "";
+        for (const part of partsOf(currentMarkEl)) {
+          part.style.outline = "";
+          part.style.outlineOffset = "";
+        }
       }
     }
     currentMarkEl = el;
     if (!el) return;
     if (el.setCurrent) { el.setCurrent(true); return; }
-    el.style.outline = "2px solid #1a73e8";
-    el.style.outlineOffset = "1px";
+    for (const part of partsOf(el)) {
+      part.style.outline = "2px solid #1a73e8";
+      part.style.outlineOffset = "1px";
+    }
   }
 
   // ---- engine selection: <mark> by default, CSS Custom Highlight fallback ----
@@ -243,7 +250,7 @@
   }
 
   function termKeys() {
-    return [...new Set(currentTerms.map((t) => (t.term || "").trim().toLowerCase()).filter(Boolean))];
+    return [...new Set(currentTerms.map((t) => termKey(t.term)).filter(Boolean))];
   }
 
   async function refreshSubCounts() {
@@ -559,6 +566,7 @@
   let pendingRoots = new Set();
   let pendingTextNodes = new Set();
   let pendingRemoval = false;
+  let pendingReveal = false;
 
   function queueMutations(mutations) {
     for (const m of mutations) {
@@ -577,15 +585,10 @@
         // A class/style/hidden toggle can be a container that was skipped as
         // hidden at scan time (a lazy-rendered section, an accordion panel,
         // content-visibility:auto) becoming visible with no childList or
-        // characterData change to trigger a rescan on its own. Only queue it
-        // when it now looks visible, so unrelated attribute churn (hover/
-        // active state classes etc.) on already-visible or still-hidden
-        // elements doesn't force a subtree walk for nothing.
-        const el = m.target;
-        const visibleNow = typeof el.checkVisibility === "function"
-          ? el.checkVisibility({ checkOpacity: false, checkVisibilityCSS: true })
-          : true;
-        if (visibleNow) pendingRoots.add(el);
+        // characterData change to trigger a rescan on its own. The flush asks
+        // which of the skipped elements show now, so attribute churn (hover/
+        // active state classes etc.) never rescans text that was visible all along.
+        pendingReveal = true;
       }
     }
   }
@@ -595,30 +598,35 @@
   // than the size of the whole page (which only grows on infinite-scroll
   // pages, making a full-body rescan on every batch progressively slower).
   function runIncrementalHighlight() {
+    if (observer) handleMutations(observer.takeRecords()); // changes not delivered yet belong to this pass
+    clearTimeout(debounceHandle);
     const roots = pendingRoots;
     const textNodes = pendingTextNodes;
     const removalHappened = pendingRemoval;
-    pendingRoots = new Set();
-    pendingTextNodes = new Set();
-    pendingRemoval = false;
+    const revealHappened = pendingReveal;
+    clearPending();
 
     if (!currentOptions.enabled || currentTerms.length === 0) return;
 
+    if (revealHappened) takeRevealed().forEach((el) => roots.add(el));
     let newMarks = 0;
-    const liveRoots = [...roots].filter((r) => r.isConnected);
     // Skip roots nested inside another pending root so the same subtree
     // isn't walked twice in one flush.
-    const outerRoots = liveRoots.filter((r) => !liveRoots.some((other) => other !== r && other.contains(r)));
+    const insideRoot = (node) => {
+      for (let p = node.parentNode; p; p = p.parentNode) if (roots.has(p)) return true;
+      return false;
+    };
+    const outerRoots = [...roots].filter((r) => r.isConnected && !insideRoot(r));
     for (const root of outerRoots) {
       newMarks += highlight(root, currentTerms, currentOptions);
     }
 
-    const standaloneTextNodes = [...textNodes].filter(
-      (n) => n.isConnected && !outerRoots.some((r) => r.contains(n))
-    );
+    const standaloneTextNodes = [...textNodes].filter((n) => n.isConnected && !insideRoot(n));
     if (standaloneTextNodes.length > 0) {
       newMarks += highlightNodes(standaloneTextNodes, currentTerms, currentOptions);
     }
+    // Nothing else ran since the records were taken above, so these are only our own <mark>s.
+    if (observer) observer.takeRecords();
 
     // matchGroups only needs rebuilding when the set of <mark>s could have
     // actually changed - new ones were just added, or mutation records
@@ -735,7 +743,13 @@
   window.addEventListener("resize", () => { rescanIfNowVisible(); scheduleMarkers(); });
   // Page height changes (images loading, content expanding) shift every
   // match's fraction without any mutation we'd otherwise react to.
-  new ResizeObserver(() => { rescanIfNowVisible(); scheduleMarkers(); }).observe(document.documentElement);
+  // Started with the first highlight, so a tab that stays off costs nothing.
+  let resizeObserver = null;
+  function watchPageSize() {
+    if (resizeObserver) return;
+    resizeObserver = new ResizeObserver(() => { rescanIfNowVisible(); scheduleMarkers(); });
+    resizeObserver.observe(document.documentElement);
+  }
 
   const OBS_OPTS = {
     childList: true,
@@ -745,15 +759,40 @@
     attributeFilter: ["style", "class", "hidden", "aria-hidden", "open"]
   };
 
+  function clearPending() {
+    firstPendingAt = 0;
+    pendingRoots = new Set();
+    pendingTextNodes = new Set();
+    pendingRemoval = false;
+    pendingReveal = false;
+  }
+
+  function handleMutations(mutations) {
+    if (mutations.length === 0) return;
+    noteForeignRemovals(mutations);
+    queueMutations(mutations);
+    // Wait for a quiet moment, but not for ever: a page that never stops changing (an animation, a
+    // live feed) would otherwise keep pushing the rescan back.
+    const now = performance.now();
+    if (!firstPendingAt) firstPendingAt = now;
+    clearTimeout(debounceHandle);
+    debounceHandle = setTimeout(runIncrementalHighlight, Math.max(0, Math.min(150, firstPendingAt + 500 - now)));
+  }
+
+  function stopObserving() {
+    if (observer) {
+      noteForeignRemovals(observer.takeRecords());
+      observer.disconnect();
+      observer = null;
+    }
+    clearTimeout(debounceHandle);
+    clearPending();
+  }
+
+  // Runs only while there is something to highlight (see applyState).
   function startObserving() {
-    if (observer) observer.disconnect();
-    observer = new MutationObserver((mutations) => {
-      if (!currentOptions.enabled || currentTerms.length === 0) return;
-      noteForeignRemovals(mutations);
-      queueMutations(mutations);
-      clearTimeout(debounceHandle);
-      debounceHandle = setTimeout(runIncrementalHighlight, 150);
-    });
+    watchPageSize();
+    observer = new MutationObserver(handleMutations);
     observer.observe(document.body, OBS_OPTS);
     // Shadow trees aren't covered by a subtree observation of the body, so
     // each one (existing now, or attached later) gets its own observe().
@@ -778,7 +817,7 @@
   let activeIndex = 0; // index into currentTerms of the word nav/scroll-tracking applies to
   let scrollObserver = null;
   let popupOpen = false; // bar stays hidden while the popup window covers the page
-  let barClosed = true; // bar starts hidden - only the huemark-toggle-fc shortcut (Alt+Shift+Right / Cmd+Shift+Right, or the X button) shows/hides it
+  let barClosed = true; // bar starts hidden - only the huemark-toggle-fc shortcut (Alt+Shift+Right / Ctrl+Shift+U on Mac, or the X button) shows/hides it
 
   const BAR_CORNERS = ["bottom-right", "bottom-left", "top-left", "top-right"];
   let barPosition = "bottom-right";
@@ -1076,7 +1115,7 @@
     const entry = activeEntry();
     const term = entry?.term.trim();
     if (!term) return;
-    const res = await jumpAcross(term.toLowerCase(), direction);
+    const res = await jumpAcross(termKey(term), direction);
     updateNavDisplay(res);
     setupScrollObserver();
   }
@@ -1090,7 +1129,7 @@
       if (res) {
         ({ count, current } = res);
       } else {
-        ({ count, current } = countsFor(entry.term.trim().toLowerCase()));
+        ({ count, current } = countsFor(termKey(entry.term)));
       }
     }
     barCountEl.textContent = `${current}/${count}`;
@@ -1099,6 +1138,8 @@
   }
 
   function saveBarTermsNow() {
+    clearTimeout(barSaveHandle);
+    barSaveHandle = null;
     chrome.storage.local.set({ huemark_terms: currentTerms });
   }
 
@@ -1115,13 +1156,15 @@
     clearTimeout(barSaveHandle);
     barSaveHandle = setTimeout(saveBarTermsNow, 250);
   }
+  // Leaving the page within those 250 ms must not lose the edit.
+  window.addEventListener("pagehide", () => { if (barSaveHandle !== null) saveBarTermsNow(); });
 
   function openDropdown() {
     barDropdownEl.classList.add("open");
   }
 
   function closeDropdown() {
-    barDropdownEl.classList.remove("open");
+    barDropdownEl?.classList.remove("open");
   }
 
   function toggleDropdown() {
@@ -1135,6 +1178,7 @@
 
   function setActive(index) {
     activeIndex = index;
+    if (!barHost) return; // the shortcut also works before the bar was ever shown
     [...barDropdownEl.children].forEach((child, i) => {
       child.classList.toggle("active", i === activeIndex);
     });
@@ -1159,9 +1203,11 @@
 
   function syncBarWords() {
     if (!isTop) return; // the bar lives in the top frame only
+    const show = currentTerms.length > 0 && !popupOpen && !barClosed;
+    if (!barHost && !show && !tabOn) return; // nothing is added to pages HueMark isn't used on
     if (!barHost) ensureBar();
 
-    if (currentTerms.length === 0 || popupOpen || barClosed) {
+    if (!show) {
       barHost.style.display = "none";
       return;
     }
@@ -1208,7 +1254,7 @@
   // clicks - a mark crossing the vertical center band is treated as "current".
   function setupScrollObserver() {
     const entry = activeEntry();
-    const term = entry?.term.trim().toLowerCase();
+    const term = termKey(entry?.term);
     const arr = term ? matchGroups.get(term) || [] : [];
 
     if (term === observedTerm && sameEls(arr, observedEls)) return; // nothing to redo
@@ -1461,7 +1507,7 @@
       rebuildMatchGroups();
       const answer = () => {
         const result = {};
-        for (const term of msg.terms || []) result[term] = countsFor(term.toLowerCase());
+        for (const term of msg.terms || []) result[term] = countsFor(termKey(term));
         sendResponse(result);
       };
       // In the PDF viewer, wait (briefly) for the whole-document count; a long PDF can take longer, in which
@@ -1515,7 +1561,7 @@
       return;
     }
     if (msg?.type === "huemark:jump") {
-      jumpAcross(msg.term.toLowerCase(), msg.direction).then(sendResponse);
+      jumpAcross(termKey(msg.term), msg.direction).then(sendResponse);
       return true;
     }
     if (msg?.type === "huemark:subChanged") {
@@ -1578,13 +1624,6 @@
     });
   });
 
-  if (document.body) {
-    loadStateAndRun();
-    startObserving();
-  } else {
-    document.addEventListener("DOMContentLoaded", () => {
-      loadStateAndRun();
-      startObserving();
-    });
-  }
+  if (document.body) loadStateAndRun();
+  else document.addEventListener("DOMContentLoaded", loadStateAndRun);
 })();

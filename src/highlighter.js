@@ -6,8 +6,11 @@ if (window.__huemarkHighlighterLoaded) {
 }
 window.__huemarkHighlighterLoaded = true;
 
+const { regexSourceOf, isValidTerm, termKey } = globalThis.__huemarkShared; // shared.js
+
 const HUEMARK_CLASS = "huemark-highlight";
 const HUEMARK_ATTR = "data-huemark-term";
+const HUEMARK_CONT_ATTR = "data-huemark-cont"; // 2nd, 3rd... <mark> of one match split by inline markup
 const SKIP_TAGS = new Set([
   "SCRIPT", "STYLE", "TEXTAREA", "INPUT", "NOSCRIPT",
   "IFRAME", "SVG", "CANVAS", "SELECT", "OPTION"
@@ -29,17 +32,11 @@ let lastMatcher = null;
 // on "testing," must not highlight the comma).
 const WORD_CHAR = "[\\p{L}\\p{N}\\p{M}_]";
 
-// A term written as /pattern/ is a regular expression (case-insensitive,
-// like every other term). Returns the pattern source, or null if the term
-// isn't in that form.
-function regexSourceOf(term) {
-  const m = /^\/(.+)\/$/.exec(term);
-  return m ? m[1] : null;
-}
-
 // Plain terms: "*" = any run of word characters, "?" = exactly one word
-// character, and a backslash makes the next character literal ("\*", "\?",
-// "\\", "\/"). Everything else is matched literally.
+// character, a space = any run of whitespace (page source wraps and indents
+// lines, and uses non-breaking spaces, where the reader just sees a space),
+// and a backslash makes the next character literal ("\*", "\?", "\\", "\/").
+// Everything else is matched literally.
 function wildcardToSource(term) {
   let out = "";
   for (let i = 0; i < term.length; i++) {
@@ -54,16 +51,14 @@ function wildcardToSource(term) {
       out += `${WORD_CHAR}{0,64}`;
     } else if (ch === "?") {
       out += WORD_CHAR;
+    } else if (/\s/.test(ch)) {
+      while (i + 1 < term.length && /\s/.test(term[i + 1])) i++;
+      out += "\\s+";
     } else {
       out += escapeRegExp(ch);
     }
   }
   return out;
-}
-
-// The lowercase key content.js/popup.js use to group a term's <mark>s.
-function termKey(term) {
-  return term.trim().toLowerCase();
 }
 
 // Accent folding. Only scripts where diacritics are optional decoration get
@@ -90,24 +85,27 @@ const FOLD_MAP = {
   "ı": "i",
 };
 
+// Typographic quotes read the same as the straight ones a keyboard types, and
+// pages mix both (don't / don’t). U+02BC is not here: it is a letter in some
+// languages (Ukrainian, Breton), not punctuation.
+const QUOTE_MAP = { "‘": "'", "’": "'", "‛": "'", "“": '"', "”": '"', "„": '"', "‟": '"' };
+
+const SINGLE_MARK = /^\p{M}$/u;
+
 // afterFoldable: the previous character was a foldable letter, so a stray
 // combining mark (decomposed input like e + U+0301) belongs to it and goes too.
 function foldChar(ch, afterFoldable) {
+  if (ch < "\u0080") return ch;
+  if (QUOTE_MAP[ch]) return QUOTE_MAP[ch];
   if (OPTIONAL_POINTS.test(ch)) return "";
-  if (afterFoldable && /^\p{M}$/u.test(ch)) return "";
+  if (afterFoldable && SINGLE_MARK.test(ch)) return "";
   if (!FOLDABLE_LETTER.test(ch)) return ch;
   if (FOLD_MAP[ch]) return FOLD_MAP[ch];
   return ch.normalize("NFD").replace(COMBINING_MARKS, "");
 }
 
 function foldAccents(str) {
-  let out = "";
-  let afterFoldable = false;
-  for (const ch of str) {
-    out += foldChar(ch, afterFoldable);
-    afterFoldable = afterFoldable && /^\p{M}$/u.test(ch) ? true : FOLDABLE_LETTER.test(ch);
-  }
-  return out;
+  return foldWithIndexes(str).text;
 }
 
 // Folded text plus, for each UTF-16 unit of it, the index it came from in
@@ -122,51 +120,43 @@ function foldWithIndexes(text) {
     for (let k = 0; k < f.length; k++) indexes.push(i);
     out += f;
     i += ch.length;
-    afterFoldable = afterFoldable && /^\p{M}$/u.test(ch) ? true : FOLDABLE_LETTER.test(ch);
+    afterFoldable = afterFoldable && SINGLE_MARK.test(ch) ? true : FOLDABLE_LETTER.test(ch);
   }
   return { text: out, indexes };
 }
 
-// Whether a term compiles - lets the popup flag a broken /regex/ instead of
-// it silently never matching.
-// A repeated group that is itself just one repeated item, like (a+)+ , (.*)* or ([a-z]+)* : the
-// classic way to make a regex backtrack for minutes and freeze the page. Rejected up front, because a
-// running regex can't be interrupted. (Keep in sync with regexProblem in popup.js.)
-const RISKY_REPEAT = /\((?:\?:)?(?:\\.|\[(?:[^\]\\]|\\.)*\]|[^()\\|[])(?:[+*]|\{\d+,\d*\})\??\)(?:[+*]|\{\d+,\d*\})/;
-
-function isValidTerm(term) {
-  const src = regexSourceOf(term.trim());
-  if (src === null) return true;
-  if (RISKY_REPEAT.test(src)) return false;
-  try {
-    new RegExp(src, "u");
-    return true;
-  } catch {
-    return false;
-  }
+// Whether a regex only makes sense on the text as written. Folding turns é
+// into e, so inside a [class] it would change the meaning of a range
+// (/[à-ÿ]/ would become /[a-y]/), and a \u00e9 or \xe9 escape could never match
+// folded text. Accents elsewhere in a regex are folded like in any other term.
+function needsExactText(source) {
+  if (/\\[ux]/.test(source)) return true;
+  const classes = source.replace(/\\./gsu, "").match(/\[[^\]]*\]/g) || [];
+  return classes.some((c) => foldAccents(c) !== c);
 }
 
-// Returns { regex, keys } where each term is its own named group t0, t1, ...
-// (named, not numbered: a user /regex/ may contain capture groups of its own,
-// which would shift numbered indexes), and keys[i] is the termKey of group
-// ti. Which group is defined on a match says which term produced it, so the
-// color/grouping no longer depends on the matched text equalling the term
-// (wildcards and regexes match text that differs from the term itself).
 const NO_SPACE_SCRIPT = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]$/u;
 
+// Returns { keys, parts }, or null when there is nothing to look for. keys[i]
+// is the termKey of term i, longest term first. Each part is one regex to run:
+// - all plain terms together, term i as the named group t<i>. Which group is
+//   defined on a match says which term produced it, so the color/grouping
+//   doesn't depend on the matched text equalling the term (wildcards match
+//   text that differs from the term itself);
+// - every /regex/ term on its own and unwrapped, so its backreferences (\1),
+//   group names and mistakes can't affect the other terms.
+// folded says whether the part runs on accent-folded text.
 function buildMatcher(terms, wholeWord, accentInsensitive = true) {
   // terms: [{ term, color }]
   const key = `${wholeWord}|${accentInsensitive}|${JSON.stringify(terms.map(t => t.term))}`;
-  if (key === lastMatcherKey) {
-    if (lastMatcher) lastMatcher.regex.lastIndex = 0;
-    return lastMatcher;
-  }
+  if (key === lastMatcherKey) return lastMatcher;
 
   // Plain \b only recognizes ASCII [a-zA-Z0-9_] as "word" characters, so it
   // misplaces boundaries around accented Latin (café, naïve) and non-Latin
   // scripts (Cyrillic, Arabic, Hebrew), and is meaningless for CJK text
   // (no spaces between words). Unicode property lookaround treats any
   // letter/number/mark in any script as a word character instead.
+  const wordEdges = new Map(); // termIdx -> the ends that must not touch a letter (whole word only)
   const before = wholeWord ? "(?<![\\p{L}\\p{N}\\p{M}])" : "";
   const after = wholeWord ? "(?![\\p{L}\\p{N}\\p{M}])" : "";
 
@@ -175,41 +165,43 @@ function buildMatcher(terms, wholeWord, accentInsensitive = true) {
   for (const t of terms) {
     const trimmed = (t.term || "").trim();
     if (!trimmed || seen.has(termKey(trimmed))) continue; // duplicate keys: first one wins
+    if (!isValidTerm(trimmed)) continue; // broken regex: skip it, keep the rest working
     seen.add(termKey(trimmed));
-    // The page text is folded when accentInsensitive, so the term has to be too.
-    const pattern = accentInsensitive ? foldAccents(trimmed) : trimmed;
-    const reSrc = regexSourceOf(pattern);
-    let source;
-    if (reSrc !== null) {
-      if (!isValidTerm(trimmed)) continue; // broken regex: skip it, keep the rest working
-      source = reSrc; // regex terms control their own boundaries
-    } else {
-      // Scripts written without spaces have no word edges to respect: a boundary there would make a
-      // whole-word term inside running Chinese/Japanese/Thai text almost never match.
-      const chars = Array.from(pattern);
-      const b = NO_SPACE_SCRIPT.test(chars[0]) ? "" : before;
-      const a = NO_SPACE_SCRIPT.test(chars[chars.length - 1]) ? "" : after;
-      source = `${b}${wildcardToSource(pattern)}${a}`;
-    }
-    candidates.push({ key: termKey(trimmed), source, length: trimmed.length });
+    candidates.push({ key: termKey(trimmed), term: trimmed });
   }
-  candidates.sort((a, b) => b.length - a.length); // longest match first
+  candidates.sort((a, b) => b.term.length - a.term.length); // longest match first
 
-  let result = null;
-  if (candidates.length > 0) {
-    const pattern = candidates.map((c, i) => `(?<t${i}>${c.source})`).join("|");
-    try {
-      result = { regex: new RegExp(pattern, "giu"), keys: candidates.map((c) => c.key), accentInsensitive };
-    } catch {
-      // Individually-valid pieces can still clash when combined (e.g. a
-      // regex using \1 backreferences) - fall back to no highlighting
-      // rather than throwing inside a MutationObserver callback.
-      result = null;
+  const plain = { sources: [], termIdxs: [] };
+  const parts = [];
+  candidates.forEach(({ term }, i) => {
+    const reSrc = regexSourceOf(term);
+    if (reSrc !== null) {
+      const folded = accentInsensitive && !needsExactText(reSrc);
+      try {
+        // regex terms control their own boundaries
+        parts.push({ regex: new RegExp(folded ? foldAccents(reSrc) : reSrc, "giu"), termIdxs: [i], folded });
+      } catch { /* only its folded form is broken: skip it rather than throw in a MutationObserver callback */ }
+      return;
     }
+    // The page text is folded when accentInsensitive, so the term has to be too.
+    const pattern = accentInsensitive ? foldAccents(term) : term;
+    if (!pattern) return; // nothing but optional vowel points
+    // Scripts written without spaces have no word edges to respect: a boundary there would make a
+    // whole-word term inside running Chinese/Japanese/Thai text almost never match.
+    const chars = Array.from(pattern);
+    const b = NO_SPACE_SCRIPT.test(chars[0]) ? "" : before;
+    const a = NO_SPACE_SCRIPT.test(chars[chars.length - 1]) ? "" : after;
+    plain.sources.push(`(?<t${i}>${b}${wildcardToSource(pattern)}${a})`);
+    plain.termIdxs.push(i);
+    if (a || b) wordEdges.set(i, { before: !!b, after: !!a });
+  });
+  if (plain.sources.length > 0) {
+    parts.push({ regex: new RegExp(plain.sources.join("|"), "giu"), termIdxs: plain.termIdxs, folded: accentInsensitive });
   }
+
   lastMatcherKey = key;
-  lastMatcher = result;
-  return result;
+  lastMatcher = parts.length > 0 ? { keys: candidates.map((c) => c.key), parts, wordEdges } : null;
+  return lastMatcher;
 }
 
 // term key -> color, first term wins on duplicate keys (matches buildMatcher).
@@ -231,7 +223,8 @@ function textColorFor(hexColor) {
   const b = parseInt(hex.substring(4, 6), 16) / 255;
   const toLinear = (c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
   const luminance = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
-  return luminance > 0.55 ? "#111111" : "#ffffff";
+  // Above 0.19 the dark text has the higher contrast ratio, below it the white one.
+  return luminance > 0.19 ? "#111111" : "#ffffff";
 }
 
 // Many sites keep text nodes in the DOM that are never actually rendered -
@@ -252,6 +245,21 @@ function isHidden(el) {
   return false;
 }
 
+// Elements whose text was passed over because it was hidden. When something on
+// the page changes a class or style, only these can have text left to highlight.
+const hiddenParents = new Set();
+
+// The ones that have become visible since; each is reported once.
+function takeRevealed() {
+  const revealed = [];
+  for (const el of hiddenParents) {
+    if (el.isConnected && isHidden(el)) continue;
+    hiddenParents.delete(el);
+    if (el.isConnected) revealed.push(el);
+  }
+  return revealed;
+}
+
 function shouldSkipElement(el) {
   if (!el) return true;
   if (SKIP_TAGS.has(el.tagName.toUpperCase())) return true;
@@ -260,7 +268,10 @@ function shouldSkipElement(el) {
   // also covers "is this text already inside an existing highlight" -
   // no separate ancestor walk needed for that.
   if (el.closest && el.closest(`.${HUEMARK_CLASS}`)) return true;
-  if (isHidden(el)) return true;
+  if (isHidden(el)) {
+    hiddenParents.add(el);
+    return true;
+  }
   return false;
 }
 
@@ -322,9 +333,35 @@ function liveShadowRoots() {
   return shadowRoots;
 }
 
-function collectTextNodes(root) {
-  const nodes = [];
+// Tags that only style a stretch of text, so words can run on across them.
+// Everything else (blocks, <br>, images, form controls, custom elements, and
+// <sup>/<sub>, whose footnote numbers are no part of the word before) ends the run.
+const INLINE_TAGS = new Set([
+  "A", "ABBR", "ACRONYM", "B", "BDI", "BDO", "BIG", "CITE", "CODE", "DATA", "DEL", "DFN", "EM", "FONT", "I",
+  "INS", "KBD", "MARK", "Q", "S", "SAMP", "SMALL", "SPAN", "STRIKE", "STRONG", "TIME", "TT", "U", "VAR", "WBR"
+]);
+
+// The nearest ancestor that isn't inline markup (or the shadow root).
+function flowContainerOf(node, cache) {
+  const parent = node.parentNode;
+  if (cache.has(parent)) return cache.get(parent);
+  let box = parent;
+  while (box && box.nodeType === Node.ELEMENT_NODE && INLINE_TAGS.has(box.tagName.toUpperCase()) && box.parentNode) {
+    box = box.parentNode;
+  }
+  cache.set(parent, box);
+  return box;
+}
+
+// The highlightable text nodes under root, grouped into runs that read as one
+// piece of text: <b>key</b>word is one group of two nodes. Blank nodes are kept
+// inside a group because they are the spaces between its words.
+function collectTextGroups(root) {
+  const groups = [];
   const queue = [root];
+  const containers = new Map();
+  let run = null; // the group still being extended
+  let runBox = null;
 
   const enterShadow = (el) => {
     const sr = shadowRootOf(el);
@@ -335,106 +372,163 @@ function collectTextNodes(root) {
   if (root.nodeType === Node.ELEMENT_NODE) enterShadow(root); // the walker never visits its own root
 
   while (queue.length > 0) {
-    const walker = document.createTreeWalker(
-      queue.pop(),
-      NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
-      {
-        acceptNode(node) {
-          if (node.nodeType === Node.ELEMENT_NODE) {
-            enterShadow(node);
-            return NodeFilter.FILTER_SKIP; // look at its children, not at the element itself
-          }
-          return isHighlightable(node) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
-        }
+    run = null;
+    const walker = document.createTreeWalker(queue.pop(), NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        enterShadow(node);
+        if (!INLINE_TAGS.has(node.tagName.toUpperCase())) run = null;
+        continue;
       }
-    );
-    let n;
-    while ((n = walker.nextNode())) nodes.push(n);
+      if (!node.nodeValue) continue;
+      const blank = !node.nodeValue.trim();
+      if (blank ? !run : !isHighlightable(node)) {
+        run = null;
+        continue;
+      }
+      const box = flowContainerOf(node, containers);
+      if (run && box === runBox) {
+        run.push(node);
+      } else if (blank) {
+        run = null;
+      } else {
+        run = [node];
+        runBox = box;
+        groups.push(run);
+      }
+    }
   }
-  return nodes;
+  return groups;
 }
 
-// Every match of the matcher in text, as [{ start, end, termIdx }] offsets into
-// the original text (shared by both engines).
+// How far to move past an empty match: a whole character, as a "u" regex
+// started in the middle of a surrogate pair steps back to its beginning.
+function stepOver(text, index) {
+  return index + (text.codePointAt(index) > 0xffff ? 2 : 1);
+}
+
+// Every match of the matcher in text, in order and never overlapping, as
+// [{ start, end, termIdx }] offsets into the original text (shared by both
+// engines). Where several terms match at one spot, the longest term wins.
 function findMatches(text, matcher) {
-  const { regex, keys } = matcher;
-  // With accent-insensitive matching the regex runs over a folded copy of the
+  // With accent-insensitive matching most terms run over a folded copy of the
   // text; indexes[i] is where folded char i came from in the real text, so
   // matches can be cut out of (and the marks wrap) the original, accented text.
-  const folded = matcher.accentInsensitive ? foldWithIndexes(text) : null;
-  const haystack = folded ? folded.text : text;
-  regex.lastIndex = 0;
-  if (!regex.test(haystack)) return [];
-  regex.lastIndex = 0;
+  let folded = null;
+  const scans = [];
+  for (const part of matcher.parts) {
+    if (part.folded && !folded) folded = foldWithIndexes(text);
+    const map = part.folded ? folded.indexes : null; // null: offsets are already the real ones
+    const scan = { part, haystack: part.folded ? folded.text : text, map, pos: 0, next: null };
+    advanceScan(scan, text, 0);
+    if (scan.next) scans.push(scan);
+  }
 
   const found = [];
-  let match;
-  while ((match = regex.exec(haystack)) !== null) {
-    if (match[0].length === 0) { // e.g. /x*/ - nothing to highlight, just advance
-      regex.lastIndex++;
-      continue;
+  while (scans.length > 0) {
+    let best = scans[0];
+    for (const s of scans) {
+      if (s.next.start < best.next.start ||
+          (s.next.start === best.next.start && s.next.termIdx < best.next.termIdx)) best = s;
     }
-    const start = folded ? folded.indexes[match.index] : match.index;
-    let foldedEnd = match.index + match[0].length;
-    // A match ending inside an expanded letter (the first "s" of ß -> "ss")
-    // still has to cover that whole original letter.
-    if (folded) {
-      while (foldedEnd < haystack.length && folded.indexes[foldedEnd] === folded.indexes[foldedEnd - 1]) foldedEnd++;
+    const taken = best.next;
+    found.push(taken);
+    for (let i = scans.length - 1; i >= 0; i--) {
+      if (scans[i].next.start < taken.end) advanceScan(scans[i], text, taken.end);
+      if (!scans[i].next) scans.splice(i, 1);
     }
-    const end = folded ? (foldedEnd >= haystack.length ? text.length : folded.indexes[foldedEnd]) : foldedEnd;
-    let termIdx = 0;
-    for (let i = 0; i < keys.length; i++) {
-      if (match.groups[`t${i}`] !== undefined) { termIdx = i; break; }
-    }
-    found.push({ start, end, termIdx });
   }
   return found;
 }
 
-function highlightTextNode(textNode, matcher, colors) {
-  const { keys } = matcher;
-  const text = textNode.nodeValue;
-  const matches = findMatches(text, matcher);
-  if (matches.length === 0) return false;
-
-  const frag = document.createDocumentFragment();
-  let lastIndex = 0;
-
-  for (const { start, end, termIdx } of matches) {
-    const full = text.slice(start, end);
-
-    if (start > lastIndex) {
-      frag.appendChild(document.createTextNode(text.slice(lastIndex, start)));
+// Moves a scan to its first match starting at or after offset "from" of the real text.
+function advanceScan(scan, text, from) {
+  const { part: { regex, termIdxs }, haystack, map } = scan;
+  if (map) {
+    while (scan.pos < haystack.length && map[scan.pos] < from) scan.pos++;
+  } else {
+    scan.pos = from;
+  }
+  regex.lastIndex = scan.pos;
+  scan.next = null;
+  let match;
+  while ((match = regex.exec(haystack)) !== null) {
+    if (match[0].length === 0) { // e.g. /x*/ - nothing to highlight, just advance
+      regex.lastIndex = stepOver(haystack, match.index);
+      continue;
     }
+    let start = match.index;
+    let end = match.index + match[0].length;
+    if (map) {
+      // A match ending inside an expanded letter (the first "s" of ß -> "ss")
+      // still has to cover that whole original letter.
+      while (end < haystack.length && map[end] === map[end - 1]) end++;
+      start = map[start];
+      end = end >= haystack.length ? text.length : map[end];
+    }
+    let termIdx = termIdxs[0];
+    if (termIdxs.length > 1) termIdx = termIdxs.find((i) => match.groups[`t${i}`] !== undefined);
+    scan.next = { start, end, termIdx };
+    return;
+  }
+}
 
-    const mark = document.createElement("mark");
-    mark.className = HUEMARK_CLASS;
-    mark.setAttribute(HUEMARK_ATTR, keys[termIdx]);
-    // Dark-mode extensions (Dark Reader, etc.) repaint page colors, often
-    // via injected stylesheet rules or a page-wide invert filter. !important
-    // wins over an injected stylesheet rule targeting `mark`, and forced-
-    // color-adjust/color-scheme tell the browser's own native dark theming
-    // (and extensions that respect it) to leave this element's colors alone.
-    // A filter-based invert on the whole page can still shift the hue -
-    // that's a platform limitation, not something an element style can stop.
-    const bg = colors.get(keys[termIdx]) || "#ffff00";
-    mark.style.cssText =
-      `background-color: ${bg} !important;` +
-      `color: ${textColorFor(bg)} !important;` +
-      `forced-color-adjust: none;` +
-      `color-scheme: light;`;
-    mark.textContent = full;
-    frag.appendChild(mark);
+function createMark(text, key, bg) {
+  const mark = document.createElement("mark");
+  mark.className = HUEMARK_CLASS;
+  mark.setAttribute(HUEMARK_ATTR, key);
+  // Dark-mode extensions (Dark Reader, etc.) repaint page colors, often
+  // via injected stylesheet rules or a page-wide invert filter. !important
+  // wins over an injected stylesheet rule targeting `mark`, and forced-
+  // color-adjust/color-scheme tell the browser's own native dark theming
+  // (and extensions that respect it) to leave this element's colors alone.
+  // A filter-based invert on the whole page can still shift the hue -
+  // that's a platform limitation, not something an element style can stop.
+  mark.style.cssText =
+    `background-color: ${bg} !important;` +
+    `color: ${textColorFor(bg)} !important;` +
+    `forced-color-adjust: none;` +
+    `color-scheme: light;`;
+  mark.textContent = text;
+  return mark;
+}
 
-    lastIndex = end;
+const markParts = new WeakMap(); // first <mark> of a split match -> all of its <mark>s
+
+// Wraps the matches of a group in <mark>s. A match that crosses inline markup
+// needs one <mark> per text node; all but the first are flagged as
+// continuations, so it still counts and navigates as one highlight.
+function markGroup(nodes, matches, matcher, colors) {
+  const byNode = new Map();
+  for (const { termIdx, pieces } of matches) {
+    const key = matcher.keys[termIdx];
+    const bg = colors.get(key) || "#ffff00";
+    const marks = pieces.map(({ node, start, end }, i) => {
+      const mark = createMark(node.nodeValue.slice(start, end), key, bg);
+      if (i > 0) mark.setAttribute(HUEMARK_CONT_ATTR, "");
+      if (!byNode.has(node)) byNode.set(node, []);
+      byNode.get(node).push({ start, end, mark });
+      return mark;
+    });
+    if (marks.length > 1) markParts.set(marks[0], marks);
   }
 
-  if (lastIndex < text.length) {
-    frag.appendChild(document.createTextNode(text.slice(lastIndex)));
+  for (const node of nodes) {
+    const pieces = byNode.get(node);
+    if (!pieces || !node.parentNode) continue;
+    pieces.sort((a, b) => a.start - b.start);
+    const text = node.nodeValue;
+    const frag = document.createDocumentFragment();
+    let lastIndex = 0;
+    for (const { start, end, mark } of pieces) {
+      if (start > lastIndex) frag.appendChild(document.createTextNode(text.slice(lastIndex, start)));
+      frag.appendChild(mark);
+      lastIndex = end;
+    }
+    if (lastIndex < text.length) frag.appendChild(document.createTextNode(text.slice(lastIndex)));
+    node.parentNode.replaceChild(frag, node);
   }
-
-  textNode.parentNode.replaceChild(frag, textNode);
-  return true;
 }
 
 // ---------------------------------------------------------------------
@@ -453,17 +547,18 @@ const cssSupported = typeof Highlight === "function" && typeof CSS !== "undefine
   !!CSS.highlights && typeof CSSStyleSheet !== "undefined" && typeof Document !== "undefined" && "adoptedStyleSheets" in Document.prototype;
 
 // What content.js uses in place of a <mark> element: same surface (attribute,
-// rect, scroll, closest, ...) over a Range inside one text node.
+// rect, scroll, closest, ...) over a Range, usually inside one text node.
 class RangeMatch {
-  constructor(node, range, key, color, name) {
-    this.node = node; // the text node, stable even after the range collapses
+  constructor(nodes, range, key, color, name) {
+    this.nodes = nodes; // every text node the match touches
+    this.node = nodes[0]; // where it starts, stable even after the range collapses
     this.range = range;
     this.key = key;
     this.color = color;
     this.name = name;
     this.style = { backgroundColor: color };
   }
-  get isConnected() { return this.node.isConnected && !this.range.collapsed; }
+  get isConnected() { return this.nodes.every((n) => n.isConnected) && !this.range.collapsed; }
   get textContent() { return this.range.toString(); }
   get parentElement() { return parentElementOf(this.node); }
   closest(selector) { return this.parentElement?.closest(selector) || null; }
@@ -524,11 +619,12 @@ function removeMatch(m) {
   cssHighlights.get(m.name)?.delete(m.range);
   cssHighlights.get("huemark-current")?.delete(m.range);
   allMatches.delete(m);
-  const list = nodeMatches.get(m.node);
-  if (list) {
+  for (const node of m.nodes) {
+    const list = nodeMatches.get(node);
+    if (!list) continue;
     const i = list.indexOf(m);
     if (i !== -1) list.splice(i, 1);
-    if (list.length === 0) nodeMatches.delete(m.node);
+    if (list.length === 0) nodeMatches.delete(node);
   }
 }
 
@@ -539,24 +635,24 @@ function pruneMatches() {
   }
 }
 
-function highlightTextNodeCss(textNode, matcher, colors) {
-  (nodeMatches.get(textNode) || []).slice().forEach(removeMatch); // rescan replaces, never stacks
-  const found = findMatches(textNode.nodeValue, matcher);
-  if (found.length === 0) return false;
-  const list = [];
-  for (const { start, end, termIdx } of found) {
+function paintGroup(nodes, matches, matcher, colors) {
+  // rescan replaces, never stacks
+  for (const node of nodes) (nodeMatches.get(node) || []).slice().forEach(removeMatch);
+  for (const { termIdx, pieces } of matches) {
+    const last = pieces[pieces.length - 1];
     const range = document.createRange();
-    range.setStart(textNode, start);
-    range.setEnd(textNode, end);
+    range.setStart(pieces[0].node, pieces[0].start);
+    range.setEnd(last.node, last.end);
     const key = matcher.keys[termIdx];
     const name = `huemark-t${termIdx}`;
-    const m = new RangeMatch(textNode, range, key, colors.get(key) || "#ffff00", name);
+    const m = new RangeMatch(pieces.map((p) => p.node), range, key, colors.get(key) || "#ffff00", name);
     highlightFor(name).add(range);
     allMatches.add(m);
-    list.push(m);
+    for (const node of m.nodes) {
+      if (!nodeMatches.has(node)) nodeMatches.set(node, []);
+      nodeMatches.get(node).push(m);
+    }
   }
-  nodeMatches.set(textNode, list);
-  return true;
 }
 
 // Scrolls every scrollable ancestor (hopping out of shadow trees) and then the
@@ -595,8 +691,91 @@ function setEngine(name) {
 
 const getEngine = () => engine;
 
-function highlightNode(node, matcher, colors) {
-  return engine === "css" ? highlightTextNodeCss(node, matcher, colors) : highlightTextNode(node, matcher, colors);
+// Highlights a run of text nodes that read as one piece of text (see
+// collectTextGroups). A match may start in one node and end in another, as
+// "keyword" does in <b>key</b>word. Returns how many matches were highlighted.
+function highlightGroup(nodes, matcher, colors) {
+  const matches = matchesInGroup(nodes, matcher);
+  if (engine === "css") paintGroup(nodes, matches, matcher, colors);
+  else markGroup(nodes, matches, matcher, colors);
+  return matches.length;
+}
+
+// The matches in a group as [{ termIdx, pieces: [{ node, start, end }] }], one
+// piece per text node the match touches.
+function matchesInGroup(nodes, matcher) {
+  const spanning = nodes.length > 1 ? spanningMatches(nodes, matcher) : [];
+  const taken = new Map(); // node -> pieces already claimed by a spanning match
+  for (const m of spanning) {
+    for (const p of m.pieces) {
+      if (!taken.has(p.node)) taken.set(p.node, []);
+      taken.get(p.node).push(p);
+    }
+  }
+  const matches = spanning;
+  for (const [i, node] of nodes.entries()) {
+    if (!node.nodeValue.trim()) continue; // spacing between words, only there for spanning matches
+    const claimed = taken.get(node) || [];
+    for (const { start, end, termIdx } of findMatches(node.nodeValue, matcher)) {
+      if (claimed.some((p) => start < p.end && end > p.start)) continue;
+      const edges = matcher.wordEdges.get(termIdx);
+      if (edges && ((edges.before && start === 0 && wordContinues(nodes[i - 1], node)) ||
+          (edges.after && end === node.nodeValue.length && wordContinues(node, nodes[i + 1])))) continue;
+      matches.push({ termIdx, pieces: [{ node, start, end }] });
+    }
+  }
+  return matches;
+}
+
+// Whether a word runs on from one text node into the next, as in <b>cat</b>egory:
+// "cat" is no whole word there, although it fills its own node.
+function wordContinues(left, right) {
+  return !!left && !!right && /[\p{L}\p{N}\p{M}]$/u.test(left.nodeValue) &&
+    /^[\p{L}\p{N}\p{M}]/u.test(right.nodeValue) && flowsInline([left, right]);
+}
+
+// Only the matches in the group's joined text that cross a node boundary.
+function spanningMatches(nodes, matcher) {
+  const offsets = [];
+  let joined = "";
+  for (const node of nodes) {
+    offsets.push(joined.length);
+    joined += node.nodeValue;
+  }
+  const out = [];
+  let i = 0; // matches come in order, so the node index only moves forward
+  for (const { start, end, termIdx } of findMatches(joined, matcher)) {
+    while (i + 1 < nodes.length && offsets[i + 1] <= start) i++;
+    if (end <= offsets[i] + nodes[i].nodeValue.length) continue; // inside one node
+    const pieces = [];
+    for (let j = i; j < nodes.length && offsets[j] < end; j++) {
+      const from = Math.max(start - offsets[j], 0);
+      const to = Math.min(end - offsets[j], nodes[j].nodeValue.length);
+      if (to > from) pieces.push({ node: nodes[j], start: from, end: to });
+    }
+    if (pieces.length > 1 && flowsInline(pieces.map((p) => p.node))) out.push({ termIdx, pieces });
+  }
+  return out;
+}
+
+// The groups are made from tag names alone, but CSS can turn a <span> into a
+// box of its own (block, inline-block, absolutely positioned, flex item, ...),
+// and text in separate boxes doesn't read as one word. Checked only for
+// matches that would cross elements, as computed styles are slow to look up.
+function flowsInline(nodes) {
+  const range = document.createRange();
+  range.setStart(nodes[0], 0);
+  range.setEnd(nodes[nodes.length - 1], 0);
+  const common = range.commonAncestorContainer;
+  const checked = new Set();
+  for (const node of nodes) {
+    for (let el = node.parentNode; el && el !== common && !checked.has(el); el = el.parentNode) {
+      const { display } = getComputedStyle(el);
+      if (display !== "inline" && display !== "contents") return false;
+      checked.add(el);
+    }
+  }
+  return true;
 }
 
 function highlight(root, terms, options = {}) {
@@ -605,12 +784,8 @@ function highlight(root, terms, options = {}) {
   const colors = colorsByKey(terms);
   if (engine === "css") syncHighlightStyles(matcher.keys, colors);
 
-  const textNodes = collectTextNodes(root);
   let count = 0;
-  for (const node of textNodes) {
-    if (!node.parentNode) continue; // may have been detached by an earlier replace
-    if (highlightNode(node, matcher, colors)) count++;
-  }
+  for (const nodes of collectTextGroups(root)) count += highlightGroup(nodes, matcher, colors);
   return count;
 }
 
@@ -628,7 +803,7 @@ function highlightNodes(textNodes, terms, options = {}) {
   for (const node of textNodes) {
     if (!node.parentNode || !node.isConnected) continue;
     if (!isHighlightable(node)) continue;
-    if (highlightNode(node, matcher, colors)) count++;
+    count += highlightGroup([node], matcher, colors);
   }
   return count;
 }
@@ -650,6 +825,7 @@ const ownRemovals = new WeakSet();
 const wasRemovedByUs = (node) => ownRemovals.has(node);
 
 function clearHighlights(root) {
+  if (root === document.body) hiddenParents.clear(); // a full rescan follows, and records them again
   if (engine === "css") {
     for (const m of [...allMatches]) {
       if (!m.node.isConnected || isWithin(m.node, root)) removeMatch(m);
@@ -675,6 +851,12 @@ function clearHighlights(root) {
   parents.forEach((parent) => parent.normalize());
 }
 
+// Every element making up one highlight, in reading order: just the <mark>
+// itself, except for a match that inline markup splits (see highlightGroup).
+function partsOf(mark) {
+  return markParts.get(mark) || [mark];
+}
+
 // Every <mark> HueMark made under root (default: the document), shadow trees
 // included, in reading order: a shadow tree's marks sit where its host is.
 function queryMarks(root = document) {
@@ -684,7 +866,7 @@ function queryMarks(root = document) {
     own = [...allMatches].filter((m) => m.node.getRootNode() === root);
     own.sort((a, b) => a.range.compareBoundaryPoints(Range.START_TO_START, b.range));
   } else {
-    own = [...root.querySelectorAll(`.${HUEMARK_CLASS}`)];
+    own = [...root.querySelectorAll(`.${HUEMARK_CLASS}:not([${HUEMARK_CONT_ATTR}])`)];
   }
   const groups = [];
   for (const sr of liveShadowRoots()) {
@@ -703,6 +885,6 @@ function queryMarks(root = document) {
 
 // Exposed for content.js
 window.__huemark = {
-  highlight, highlightNodes, clearHighlights, queryMarks, onShadowRoot, isValidTerm, HUEMARK_CLASS, buildMatcher, findMatches,
-  setEngine, getEngine, cssSupported, wasRemovedByUs
+  highlight, highlightNodes, clearHighlights, queryMarks, onShadowRoot, isValidTerm, termKey, HUEMARK_CLASS, buildMatcher, findMatches,
+  setEngine, getEngine, cssSupported, wasRemovedByUs, takeRevealed, partsOf
 };

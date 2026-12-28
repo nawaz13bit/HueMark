@@ -1,3 +1,7 @@
+// Chrome runs this file as a service worker; Firefox loads shared.js itself (manifest background.scripts).
+if (typeof importScripts === "function") importScripts("shared.js");
+const { MAX_TERMS, STANDARD_PALETTE, COLORBLIND_PALETTE, termKey, firstUnusedColor } = globalThis.__huemarkShared;
+
 chrome.runtime.onInstalled.addListener(async () => {
   const existing = await chrome.storage.local.get(["huemark_terms", "huemark_options"]);
   if (!existing.huemark_terms) {
@@ -69,13 +73,10 @@ function updateTabTitle(tabId, on) {
   } catch (e) { /* tab already gone */ }
 }
 
-// Right-click "add selection to HueMark". Mirrors popup.js's palettes and
-// 6-term cap; the new term gets the first palette color no term uses yet.
+// Right-click "add selection to HueMark". The new term gets the first
+// palette color no term uses yet.
 const CONTEXT_MENU_ID = "huemark-add-selection";
-const MAX_TERMS = 6;
 const MAX_SELECTION_LENGTH = 200;
-const STANDARD_PALETTE = ["#ffeb3b", "#8bc34a", "#4fc3f7", "#f48fb1", "#ffab40", "#ce93d8"];
-const COLORBLIND_PALETTE = ["#E69F00", "#56B4E9", "#009E73", "#F0E442", "#D55E00", "#CC79A7"];
 
 function createContextMenu() {
   chrome.contextMenus.removeAll(() => {
@@ -171,16 +172,14 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const data = await chrome.storage.local.get(["huemark_terms", "huemark_options"]);
   const terms = data.huemark_terms || [];
   const filled = terms.filter((t) => t.term && t.term.trim());
-  if (filled.some((t) => t.term.trim().toLowerCase() === term.toLowerCase())) return; // already highlighted
+  if (filled.some((t) => termKey(t.term) === termKey(term))) return; // already highlighted
   if (filled.length >= MAX_TERMS) {
     flashBadge("!");
     return;
   }
 
   const palette = data.huemark_options?.colorblind ? COLORBLIND_PALETTE : STANDARD_PALETTE;
-  const used = new Set(filled.map((t) => t.color.toLowerCase()));
-  const color = palette.find((c) => !used.has(c.toLowerCase())) || palette[filled.length % palette.length];
-  await chrome.storage.local.set({ huemark_terms: [...filled, { term, color }] });
+  await chrome.storage.local.set({ huemark_terms: [...filled, { term, color: firstUnusedColor(palette, filled) }] });
 });
 
 // Redirect top-level navigation to a .pdf URL into HueMark's own bundled
@@ -577,7 +576,7 @@ async function injectContentScript(tabId) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] },
-      files: ["src/highlighter.js", "src/exporter.js", "src/content.js"],
+      files: ["src/shared.js", "src/highlighter.js", "src/court-citations.js", "src/exporter.js", "src/content.js"],
     });
     return true;
   } catch {
